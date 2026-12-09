@@ -5,6 +5,7 @@
 # Needs the AWS CLI Session Manager plugin:
 #   https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html
 source "$(dirname "$0")/lib.sh"
+require_stack
 LOCAL_PORT=${1:-8080}
 INSTANCE=$(output CcuInstanceId)
 echo "CAN UI → http://localhost:$LOCAL_PORT  (Ctrl+C to close)"

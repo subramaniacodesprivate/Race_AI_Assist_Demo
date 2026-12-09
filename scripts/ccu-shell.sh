@@ -6,4 +6,5 @@
 #   candump -c -a vcan0                          # raw CAN traffic (if vcan is used)
 #   cat /etc/vdvc/can.env                        # socketcan or udp_multicast fallback
 source "$(dirname "$0")/lib.sh"
+require_stack
 aws ssm start-session --target "$(output CcuInstanceId)"

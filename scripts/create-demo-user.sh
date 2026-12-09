@@ -3,6 +3,7 @@
 # password; the first sign-in asks for a new one.
 #   ./scripts/create-demo-user.sh someone@example.com
 source "$(dirname "$0")/lib.sh"
+require_stack
 EMAIL=${1:?usage: create-demo-user.sh <email>}
 POOL=$(output UserPoolId)
 aws cognito-idp admin-create-user --user-pool-id "$POOL" --username "$EMAIL" \
