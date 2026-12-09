@@ -144,6 +144,15 @@ Check: the message table shows 0x3A0, 0x3A1 and 0x3A2 at about 100 ms cycle, and
 
 Follow [demo-script.md](demo-script.md). Put the web app and the CAN UI side by side.
 
+## Pausing between sessions (cheapest without redeploying)
+
+```bash
+make ccu-stop      # evening: only the CCU's 16 GB disk is billed while stopped
+make ccu-start     # next day: ~2 min until the CCU is online again
+make can-ui-password   # the instance gets a new public address after every start
+```
+The web app, your Cognito login and MFA stay as they are. If your laptop's IP changed, run `make can-ui-allow IP=<new ip>`.
+
 ## 10. Tear down
 
 ```bash

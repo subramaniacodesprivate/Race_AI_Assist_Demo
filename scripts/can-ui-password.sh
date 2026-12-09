@@ -8,6 +8,13 @@ if [[ -z "$URL" || "$URL" == "None" ]]; then
   exit 1
 fi
 INSTANCE=$(output CcuInstanceId)
+# The public address changes on every stop/start, so read it live instead of the deploy-time output.
+DNS=$(aws ec2 describe-instances --instance-ids "$INSTANCE" --query 'Reservations[0].Instances[0].PublicDnsName' --output text)
+if [[ -z "$DNS" || "$DNS" == "None" ]]; then
+  echo "The CCU instance has no public address right now (stopped?). Run: make ccu-start" >&2
+  exit 1
+fi
+URL="http://$DNS:8080"
 CMD_ID=$(aws ssm send-command --instance-ids "$INSTANCE" --document-name AWS-RunShellScript \
   --comment "vdvc: read CAN UI password" \
   --parameters 'commands=["sed -n s/^CAN_UI_PASSWORD=//p /etc/vdvc/can-ui.env"]' \
