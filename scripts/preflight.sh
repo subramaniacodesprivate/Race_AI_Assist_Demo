@@ -41,6 +41,7 @@ else
   fail "no AWS credentials (aws sts get-caller-identity failed)"; echo; exit 1
 fi
 ACCOUNT=$(echo "$ID" | cut -f1)
+case "$ID" in *":root") warn "signed in as the account root user: works, but an IAM admin user or IAM Identity Center is safer for day-to-day use" ;; esac
 [ "${AWS_REGION:-${AWS_DEFAULT_REGION:-$REGION}}" = "$REGION" ] || warn "shell region ${AWS_REGION:-$AWS_DEFAULT_REGION} differs from cdk.json region $REGION (the Makefile uses cdk.json)"
 AZS=$(aws ec2 describe-availability-zones --region "$REGION" --query 'AvailabilityZones[?State==`available`].ZoneName' --output text 2>/dev/null) \
   || { fail "cannot use region $REGION (not enabled, or blocked by an SCP)"; AZS=""; }

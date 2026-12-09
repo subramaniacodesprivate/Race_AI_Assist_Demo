@@ -40,7 +40,7 @@ build-frontend: ## Type-check and build the web app
 synth: sync build-frontend ## Synthesize CloudFormation (with cdk-nag)
 	cd infra && npx cdk synth --quiet
 
-bootstrap: ## One-time CDK bootstrap, separate from any other CDK app in the account (CDKToolkit-vdvc, qualifier vdvc)
+bootstrap: sync build-frontend ## One-time CDK bootstrap, separate from any other CDK app in the account (CDKToolkit-vdvc, qualifier vdvc)
 	cd infra && ACCOUNT=$$(aws sts get-caller-identity --query Account --output text) && \
 	REGION=$$(python3 -c "import json;print(json.load(open('cdk.json'))['context']['region'])") && \
 	WAF=$$(python3 -c "import json;print(str(json.load(open('cdk.json'))['context'].get('enableWaf', True)).lower())") && \

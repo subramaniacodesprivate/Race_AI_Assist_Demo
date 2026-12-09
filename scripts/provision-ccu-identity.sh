@@ -14,6 +14,7 @@
 # Run from a machine with admin-level AWS credentials (e.g. AWS CloudShell).
 # Production alternative: generate the key on the device and use a CSR or fleet provisioning.
 source "$(dirname "$0")/lib.sh"
+require_stack
 
 THING=$(output CcuThingName)
 POLICY=$(output CcuPolicyName)
