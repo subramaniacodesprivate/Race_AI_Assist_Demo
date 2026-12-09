@@ -14,6 +14,23 @@ Allow about 45 minutes the first time. Every step ends with a check.
 
 AWS CloudShell has everything except the Session Manager plugin. You only need the plugin on the laptop that opens the CAN UI.
 
+### Deploying from AWS CloudShell (recommended for sandbox accounts)
+
+CloudShell already has your sandbox credentials, the AWS CLI, git, Node.js and make, and it avoids corporate proxies.
+
+```bash
+# 1. In the AWS console, switch to your target region (e.g. Mumbai), open CloudShell.
+# 2. Clone the private repo. When git asks for a password, paste a GitHub fine-grained
+#    personal access token with read-only "Contents" access to this repository.
+git clone https://github.com/subramaniacodesprivate/Race_AI_Assist_Demo.git
+cd Race_AI_Assist_Demo
+make setup-deploy     # npm packages only (~470 MB, fits the 1 GB CloudShell home)
+make preflight        # read-only checks of the account; fix every FAIL before deploying
+```
+CloudShell sessions end after about 20–30 minutes without input; `make deploy` keeps printing, so it stays alive. The home folder persists, so later you only need `git pull` and `make deploy`. If `make` is missing: `sudo dnf install -y make`.
+
+Open the CAN UI (`make can-ui`) from your **laptop**, not CloudShell, because your browser cannot reach CloudShell's localhost. The laptop needs the AWS CLI with sandbox credentials (for example via `aws configure sso`, or temporary keys copied from your sandbox portal) and the Session Manager plugin.
+
 ## 1. Get the code into your GitHub
 
 ```bash
@@ -57,14 +74,15 @@ Check: `aws bedrock-runtime converse --region <region> --model-id <id> --message
 
 If the model call ever fails, the Lambda falls back to rules and the web app shows `rules (bedrock fallback)` in step 2 of the trace.
 
-## 4. Install, test, bootstrap
+## 4. Install, check, bootstrap
 
 ```bash
-make install
-make test          # Python tests, frontend build, CDK assertions, cdk-nag synth
+make setup-deploy  # npm dependencies for deploying (CI already runs the full test suite)
+make preflight     # read-only account checks: region, AZs, quotas, IoT logging, Bedrock model, bootstrap
 make bootstrap     # CDK bootstrap in your region AND us-east-1 (needed for the WAF stack)
+make preflight     # run again: everything PASS (WARN lines are informational)
 ```
-Check: `make test` ends with no `ERROR` lines, and bootstrap reports both environments.
+For local development, `make install && make test` also runs the Python tests (needs Python 3.11+).
 
 ## 5. Deploy
 
