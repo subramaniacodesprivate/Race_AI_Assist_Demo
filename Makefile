@@ -2,7 +2,7 @@
 SHELL := /bin/bash
 PY ?= python3
 
-.PHONY: help sync install setup-deploy preflight test test-ccu test-api test-infra build-frontend synth bootstrap deploy provision user can-ui shell destroy local-dev
+.PHONY: help sync install setup-deploy preflight can-ui-allow can-ui-close can-ui-password test test-ccu test-api test-infra build-frontend synth bootstrap deploy provision user can-ui shell destroy local-dev
 
 help: ## Show targets
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "}{printf "  %-16s %s\n", $$1, $$2}'
@@ -59,6 +59,19 @@ user: ## Create a web app user: make user EMAIL=you@example.com
 
 can-ui: ## Open the CAN UI on http://localhost:8080 via SSM port forwarding
 	bash ./scripts/open-can-ui.sh
+
+can-ui-allow: ## Open the CAN UI to one IP: make can-ui-allow IP=203.0.113.7 (redeploys, CCU replaced)
+	@test -n "$(IP)" || { echo "usage: make can-ui-allow IP=<your laptop's public IP, see https://checkip.amazonaws.com>"; exit 1; }
+	python3 -c "import json,os;p='infra/cdk.context.json';d=json.load(open(p)) if os.path.exists(p) else {};d['canUiAllowedCidr']='$(IP)'+('' if '/' in '$(IP)' else '/32');json.dump(d,open(p,'w'),indent=2);print('canUiAllowedCidr =',d['canUiAllowedCidr'])"
+	$(MAKE) deploy
+	@echo "Wait ~5 min for the new CCU instance, then: make can-ui-password"
+
+can-ui-close: ## Back to tunnel-only CAN UI (removes the port 8080 rule, redeploys)
+	python3 -c "import json,os;p='infra/cdk.context.json';d=json.load(open(p)) if os.path.exists(p) else {};d.pop('canUiAllowedCidr',None);json.dump(d,open(p,'w'),indent=2)"
+	$(MAKE) deploy
+
+can-ui-password: ## Show the CAN UI address and password (direct access mode)
+	bash ./scripts/can-ui-password.sh
 
 shell: ## Shell on the CCU instance via Session Manager
 	bash ./scripts/ccu-shell.sh

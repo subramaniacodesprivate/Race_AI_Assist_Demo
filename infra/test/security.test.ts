@@ -117,3 +117,36 @@ test("API routes all require the Cognito JWT authorizer", () => {
 test("DynamoDB has point-in-time recovery", () => {
   t.hasResourceProperties("AWS::DynamoDB::GlobalTable", { Replicas: [Match.objectLike({ PointInTimeRecoverySpecification: { PointInTimeRecoveryEnabled: true } })] });
 });
+
+function personalWith(extra: Record<string, unknown>) {
+  const c = { ...ctx, ...extra };
+  return new VdvcStack(new App({ context: c }), "CanUiStack", {
+    env: { region: "ap-south-1" },
+    ccuThingName: c.ccuThingName,
+    bedrockModelId: "",
+    interpreter: c.interpreter,
+    languageCode: c.languageCode,
+    instanceType: c.instanceType,
+    allowLocalhostCors: false,
+    enableIotLogging: false,
+    retainData: false,
+    cognitoPlus: false,
+    mfaRequired: true,
+    natGateway: c.natGateway as boolean,
+    canUiAllowedCidr: c.canUiAllowedCidr as string,
+  });
+}
+
+test("direct CAN UI: port 8080 open to the given /32 only, password mode, URL output", () => {
+  const tpl = Template.fromStack(personalWith({ canUiAllowedCidr: "203.0.113.7/32" }));
+  const ingress = Object.values(tpl.findResources("AWS::EC2::SecurityGroup")).flatMap((sg) => sg.Properties.SecurityGroupIngress ?? []);
+  assert.deepEqual(ingress.map((r: { CidrIp: string; FromPort: number; ToPort: number }) => [r.CidrIp, r.FromPort, r.ToPort]), [["203.0.113.7/32", 8080, 8080]]);
+  assert.ok(JSON.stringify(tpl.toJSON()).includes("--can-ui-public"));
+  tpl.hasOutput("CanUiUrl", {});
+});
+
+test("direct CAN UI: rejects open-to-the-world and NAT mode", () => {
+  assert.throws(() => personalWith({ canUiAllowedCidr: "0.0.0.0/0" }), /between \/24 and \/32/);
+  assert.throws(() => personalWith({ canUiAllowedCidr: "999.1.1.1/32" }), /IPv4 CIDR/);
+  assert.throws(() => personalWith({ canUiAllowedCidr: "203.0.113.7/32", natGateway: true }), /natGateway=false/);
+});

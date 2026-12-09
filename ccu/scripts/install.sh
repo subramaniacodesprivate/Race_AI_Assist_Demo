@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 # Installs the VDVC CCU simulator on Amazon Linux 2023 (arm64 / Graviton).
 # Called by EC2 user data with the unpacked CDK asset as working directory:
-#   ./scripts/install.sh <thing-name>
+#   ./scripts/install.sh <thing-name> [--can-ui-public]
+#   --can-ui-public: CAN UI listens on 0.0.0.0:8080 with a generated basic-auth password
+#                    (the security group limits port 8080 to one IP)
 # Safe to re-run (idempotent) to deploy a new version.
 set -euo pipefail
 
-THING_NAME=${1:?usage: install.sh <thing-name>}
+THING_NAME=${1:?usage: install.sh <thing-name> [--can-ui-public]}
+CAN_UI_PUBLIC=${2:-}
 SRC_DIR=$(cd "$(dirname "$0")/.." && pwd)
 APP_DIR=/opt/vdvc/app
 VENV=/opt/vdvc/venv
@@ -44,6 +47,17 @@ PYTHONPATH=${APP_DIR}
 LOG_LEVEL=INFO
 EOF
 chmod 0644 /etc/vdvc/vdvc.env
+
+if [ "$CAN_UI_PUBLIC" = "--can-ui-public" ]; then
+  if ! grep -q '^CAN_UI_PASSWORD=' /etc/vdvc/can-ui.env 2>/dev/null; then
+    PW=$("$PY" -c 'import secrets;print(secrets.token_urlsafe(18))')
+    printf 'CAN_UI_HOST=0.0.0.0\nCAN_UI_PASSWORD=%s\n' "$PW" > /etc/vdvc/can-ui.env
+  fi
+  chmod 0600 /etc/vdvc/can-ui.env
+  echo "CAN UI: direct access enabled (basic auth user vdvc; make can-ui-password shows the password)"
+else
+  rm -f /etc/vdvc/can-ui.env
+fi
 
 echo "== systemd units =="
 install -m 0644 "$SRC_DIR"/systemd/*.service /etc/systemd/system/
