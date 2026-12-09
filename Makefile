@@ -8,7 +8,7 @@ help: ## Show targets
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "}{printf "  %-16s %s\n", $$1, $$2}'
 
 sync: ## Copy specs/ into backend/api and ccu packages
-	@./scripts/sync-specs.sh
+	@bash ./scripts/sync-specs.sh
 
 install: ## Install all dev dependencies (Python venv + npm)
 	$(PY) -m venv .venv && . .venv/bin/activate && pip install -q -r ccu/requirements-dev.txt boto3
@@ -41,19 +41,19 @@ deploy: sync build-frontend ## Deploy all stacks
 	cd infra && npx cdk deploy --all
 
 provision: ## Create/rotate the CCU's IoT certificate and hand it to the instance
-	./scripts/provision-ccu-identity.sh
+	bash ./scripts/provision-ccu-identity.sh
 
 user: ## Create a web app user: make user EMAIL=you@example.com
-	./scripts/create-demo-user.sh $(EMAIL)
+	bash ./scripts/create-demo-user.sh $(EMAIL)
 
 can-ui: ## Open the CAN UI on http://localhost:8080 via SSM port forwarding
-	./scripts/open-can-ui.sh
+	bash ./scripts/open-can-ui.sh
 
 shell: ## Shell on the CCU instance via Session Manager
-	./scripts/ccu-shell.sh
+	bash ./scripts/ccu-shell.sh
 
 destroy: ## Remove the CCU identity, then all stacks
-	./scripts/deprovision-ccu-identity.sh || true
+	bash ./scripts/deprovision-ccu-identity.sh || true
 	cd infra && npx cdk destroy --all
 
 local-dev: ## Run the web app locally against the deployed API (needs allowLocalhostCors=true)
