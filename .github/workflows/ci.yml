@@ -20,7 +20,7 @@ jobs:
         with:
           node-version: "22"
       - name: Sync specs
-        run: ./scripts/sync-specs.sh
+        run: bash ./scripts/sync-specs.sh
       - name: Python tests (CCU + API)
         run: |
           python -m pip install -q -r ccu/requirements-dev.txt boto3
