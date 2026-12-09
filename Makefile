@@ -2,7 +2,7 @@
 SHELL := /bin/bash
 PY ?= python3
 
-.PHONY: help sync install setup-deploy preflight can-ui-allow can-ui-close can-ui-password test test-ccu test-api test-infra build-frontend synth bootstrap deploy provision user can-ui shell destroy local-dev
+.PHONY: help sync install setup-deploy preflight ccu-stop ccu-start ccu-status can-ui-allow can-ui-close can-ui-password test test-ccu test-api test-infra build-frontend synth bootstrap deploy provision user can-ui shell destroy local-dev
 
 help: ## Show targets
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "}{printf "  %-16s %s\n", $$1, $$2}'
@@ -59,6 +59,15 @@ user: ## Create a web app user: make user EMAIL=you@example.com
 
 can-ui: ## Open the CAN UI on http://localhost:8080 via SSM port forwarding
 	bash ./scripts/open-can-ui.sh
+
+ccu-stop: ## Stop the CCU instance overnight (only its disk is billed while stopped)
+	bash ./scripts/ccu-power.sh stop
+
+ccu-start: ## Start the CCU instance again (new public address: make can-ui-password)
+	bash ./scripts/ccu-power.sh start
+
+ccu-status: ## Show the CCU instance state and public address
+	bash ./scripts/ccu-power.sh status
 
 can-ui-allow: ## Open the CAN UI to one IP: make can-ui-allow IP=203.0.113.7 (redeploys, CCU replaced)
 	@test -n "$(IP)" || { echo "usage: make can-ui-allow IP=<your laptop's public IP, see https://checkip.amazonaws.com>"; exit 1; }
