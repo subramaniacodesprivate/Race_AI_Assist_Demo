@@ -50,7 +50,7 @@ Check: the **ci** workflow in GitHub Actions turns green. It runs the Python tes
 | `region` | `ap-south-1` | | Main region. It must offer IoT Core, Transcribe streaming and Bedrock |
 | `ccuThingName` | `ccu-sim-01` | | IoT thing / MQTT client id of the simulated CCU |
 | `interpreter` | `bedrock` | | `bedrock` or `rules` |
-| `bedrockModelId` | `""` (rules, no Bedrock cost) | a model ID | See step 3 |
+| `bedrockModelId` | `apac.amazon.nova-lite-v1:0` (Amazon Nova Lite via the APAC cross-region profile) | | `""` = rules interpreter, no Bedrock. See step 3 |
 | `languageCode` | `en-US` | | Transcribe language, e.g. `de-DE` |
 | `instanceType` | `t4g.small` | | Any Graviton type |
 | `natGateway` | `false`: CCU in a public subnet with a public IP, **no inbound rules**, no SSH | `true`: private subnet behind a NAT gateway (~USD 1.4/day) | |
@@ -65,7 +65,11 @@ CDK bootstrap is isolated too: `toolkitStackName` is `CDKToolkit-vdvc` and the b
 
 Switch to the hardened profile for a shared or official account by setting `natGateway`, `enableWaf`, `cognitoPlus` (and `enableIotLogging` if appropriate) to `true`. [security.md](security.md) explains which findings each choice avoids.
 
-## 3. Pick an LLM on Amazon Bedrock (optional; rules mode works without it)
+## 3. LLM on Amazon Bedrock
+
+Default: **Amazon Nova Lite** through the APAC cross-region inference profile `apac.amazon.nova-lite-v1:0` (Mumbai has no in-region Nova; requests are served from APAC regions). It is one of the cheapest models with tool use: a demo command costs a small fraction of a US cent. `make preflight` sends the real tool definitions and the five demo commands to the model (`scripts/llm-check.py`) and shows what it answered. For an even cheaper text-only model use `apac.amazon.nova-micro-v1:0`.
+
+To use a different model:
 
 1. In the Bedrock console of your region, open **Model catalog** and choose a model that supports **tool use with the Converse API**. A small, fast model is enough, for example a Claude Haiku-class or Amazon Nova Lite/Micro-class model.
 2. Make sure your account has access. Some providers ask for a one-time use-case form.

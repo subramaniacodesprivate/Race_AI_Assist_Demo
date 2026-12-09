@@ -12,7 +12,7 @@
     "stackPrefix": "Vdvc",
     "ccuThingName": "ccu-sim-01",
     "interpreter": "bedrock",
-    "bedrockModelId": "",
+    "bedrockModelId": "apac.amazon.nova-lite-v1:0",
     "languageCode": "en-US",
     "instanceType": "t4g.small",
     "enableWaf": false,

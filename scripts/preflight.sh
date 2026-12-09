@@ -105,12 +105,11 @@ section "Amazon Bedrock"
 if [ -z "$MODEL" ]; then
   warn "bedrockModelId is empty: the demo runs with the rules interpreter (fine for the five demo commands)"
 else
-  if out=$(aws bedrock-runtime converse --region "$REGION" --model-id "$MODEL" \
-      --messages '[{"role":"user","content":[{"text":"Reply with OK"}]}]' \
-      --inference-config '{"maxTokens":5}' --query 'output.message.content[0].text' --output text 2>&1); then
-    pass "model $MODEL answers ($out)"
+  echo "  testing $MODEL with the real tool definitions (5 demo commands)..."
+  if python3 "$ROOT/scripts/llm-check.py" "$REGION" "$MODEL"; then
+    pass "model $MODEL accepts the VDVC tools"
   else
-    fail "model $MODEL not usable: ${out:0:160}"
+    fail "model $MODEL not usable (access not enabled, wrong ID, or tools rejected); set bedrockModelId to \"\" to use rules"
   fi
 fi
 

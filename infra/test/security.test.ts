@@ -44,11 +44,18 @@ const personal = Template.fromStack(
   }),
 );
 
-test("personal profile: no NAT gateway, no account-wide IoT logging, no Bedrock permission", () => {
+test("personal profile: no NAT gateway, no account-wide IoT logging, Bedrock limited to InvokeModel", () => {
   assert.equal(Object.keys(personal.findResources("AWS::EC2::NatGateway")).length, 0);
   assert.equal(Object.keys(personal.findResources("AWS::EC2::EIP")).length, 0);
   assert.equal(Object.keys(personal.findResources("AWS::IoT::Logging")).length, 0);
-  assert.ok(!JSON.stringify(personal.toJSON()).includes("bedrock:InvokeModel"));
+  const text = JSON.stringify(personal.toJSON());
+  assert.ok(!text.includes('"bedrock:*"'));
+  if (ctx.bedrockModelId) {
+    assert.ok(text.includes("bedrock:InvokeModel"));
+    assert.ok(text.includes(`inference-profile/${ctx.bedrockModelId}`));
+  } else {
+    assert.ok(!text.includes("bedrock:InvokeModel"));
+  }
 });
 
 test("personal profile: CCU has a public IP but still no inbound rules, IMDSv2 and MFA", () => {
