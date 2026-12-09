@@ -33,6 +33,12 @@ export interface VdvcStackProps extends StackProps {
   cognitoPlus: boolean;
   /** Require TOTP MFA for every web user. */
   mfaRequired: boolean;
+  /**
+   * true: CCU in a private subnet behind a NAT gateway (no public IP, hardened profile).
+   * false: no NAT gateway; CCU in a public subnet with a public IP but still NO inbound rules
+   * and no SSH (Session Manager only). Saves the NAT gateway cost in personal accounts.
+   */
+  natGateway: boolean;
 }
 
 const REPO = path.resolve(__dirname, "..", "..");
@@ -343,11 +349,11 @@ export class VdvcStack extends Stack {
     // Explicit AZs: no account lookup needed at synth time (works in CI without credentials).
     const vpc = new ec2.Vpc(this, "Vpc", {
       availabilityZones: [`${this.region}a`, `${this.region}b`],
-      natGateways: 1,
+      natGateways: props.natGateway ? 1 : 0,
       restrictDefaultSecurityGroup: true,
       subnetConfiguration: [
         { name: "public", subnetType: ec2.SubnetType.PUBLIC, cidrMask: 24, mapPublicIpOnLaunch: false },
-        { name: "private", subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS, cidrMask: 24 },
+        ...(props.natGateway ? [{ name: "private", subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS, cidrMask: 24 }] : []),
       ],
       flowLogs: {
         all: {
@@ -388,7 +394,7 @@ export class VdvcStack extends Stack {
 
     const instance = new ec2.Instance(this, "CcuInstance", {
       vpc,
-      vpcSubnets: { subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS },
+      vpcSubnets: { subnetType: props.natGateway ? ec2.SubnetType.PRIVATE_WITH_EGRESS : ec2.SubnetType.PUBLIC },
       instanceType: new ec2.InstanceType(props.instanceType),
       // AL2023 arm64 with the newest supported kernel (fewer Inspector kernel findings than kernel-6.1)
       machineImage: ec2.MachineImage.fromSsmParameter("/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64", { os: ec2.OperatingSystemType.LINUX }),
@@ -396,7 +402,9 @@ export class VdvcStack extends Stack {
       role: ccuRole,
       requireImdsv2: true,
       detailedMonitoring: true,
-      associatePublicIpAddress: false,
+      // Without a NAT gateway the instance needs a public IP for outbound traffic only:
+      // the security group still has no inbound rules and there is no SSH key.
+      associatePublicIpAddress: !props.natGateway,
       userData,
       userDataCausesReplacement: true,
       blockDevices: [{ deviceName: "/dev/xvda", volume: ec2.BlockDeviceVolume.ebs(16, { encrypted: true, volumeType: ec2.EbsDeviceVolumeType.GP3, deleteOnTermination: true }) }],

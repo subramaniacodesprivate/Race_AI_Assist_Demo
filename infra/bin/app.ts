@@ -35,6 +35,7 @@ new VdvcStack(app, `${prefix}Stack`, {
   retainData: bool("retainData", false),
   cognitoPlus: bool("cognitoPlus", true),
   mfaRequired: bool("mfaRequired", true),
+  natGateway: bool("natGateway", true),
 });
 
 Tags.of(app).add("project", "vdvc-demo");
