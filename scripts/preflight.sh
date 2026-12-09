@@ -13,6 +13,8 @@ ENABLE_WAF=$(ctx enableWaf true)
 ENABLE_IOT_LOGGING=$(ctx enableIotLogging true)
 INSTANCE_TYPE=$(ctx instanceType t4g.small)
 PREFIX=$(ctx stackPrefix Vdvc)
+NAT=$(ctx natGateway true)
+TOOLKIT=$(python3 -c "import json;print(json.load(open('$ROOT/infra/cdk.json')).get('toolkitStackName','CDKToolkit'))")
 
 FAILS=0
 pass() { printf '  \033[32mPASS\033[0m %s\n' "$*"; }
@@ -50,15 +52,17 @@ if [ "$ENABLE_WAF" = "true" ]; then
     && pass "us-east-1 reachable (WAF stack)" || fail "us-east-1 blocked: set enableWaf=false in infra/cdk.json"
 fi
 
-section "CDK bootstrap"
+section "CDK bootstrap (own toolkit stack $TOOLKIT, does not touch other CDK apps)"
 for r in "$REGION" $([ "$ENABLE_WAF" = "true" ] && echo us-east-1); do
-  st=$(aws cloudformation describe-stacks --region "$r" --stack-name CDKToolkit --query 'Stacks[0].StackStatus' --output text 2>/dev/null || echo NONE)
+  st=$(aws cloudformation describe-stacks --region "$r" --stack-name "$TOOLKIT" --query 'Stacks[0].StackStatus' --output text 2>/dev/null || echo NONE)
   case "$st" in
-    *COMPLETE) pass "CDKToolkit in $r: $st" ;;
-    NONE) warn "not bootstrapped in $r: run make bootstrap" ;;
-    *) fail "CDKToolkit in $r is $st" ;;
+    *COMPLETE) pass "$TOOLKIT in $r: $st" ;;
+    NONE) warn "$TOOLKIT not in $r yet: run make bootstrap" ;;
+    *) fail "$TOOLKIT in $r is $st" ;;
   esac
 done
+other=$(aws cloudformation describe-stacks --region "$REGION" --stack-name CDKToolkit --query 'Stacks[0].StackStatus' --output text 2>/dev/null || echo NONE)
+[ "$other" = "NONE" ] || pass "default CDKToolkit (other CDK apps) found and will be left untouched"
 existing=$(aws cloudformation describe-stacks --region "$REGION" --stack-name "${PREFIX}Stack" --query 'Stacks[0].StackStatus' --output text 2>/dev/null || echo NONE)
 [ "$existing" = "NONE" ] && pass "${PREFIX}Stack not deployed yet" || warn "${PREFIX}Stack already exists: $existing (deploy will update it)"
 
@@ -72,10 +76,14 @@ else
 fi
 vpcs=$(aws ec2 describe-vpcs --region "$REGION" --query 'length(Vpcs)' --output text 2>/dev/null || echo 0)
 [ "$vpcs" -lt 5 ] && pass "VPCs in region: $vpcs (default quota 5, needs 1 more)" || warn "VPCs in region: $vpcs: the default quota of 5 may be reached"
-eips=$(aws ec2 describe-addresses --region "$REGION" --query 'length(Addresses)' --output text 2>/dev/null || echo 0)
-[ "$eips" -lt 5 ] && pass "Elastic IPs in region: $eips (NAT gateway needs 1)" || warn "Elastic IPs in region: $eips: the default quota of 5 may be reached"
+if [ "$NAT" = "true" ]; then
+  eips=$(aws ec2 describe-addresses --region "$REGION" --query 'length(Addresses)' --output text 2>/dev/null || echo 0)
+  [ "$eips" -lt 5 ] && pass "Elastic IPs in region: $eips (NAT gateway needs 1)" || warn "Elastic IPs in region: $eips: the default quota of 5 may be reached"
+else
+  pass "natGateway=false: no NAT gateway or Elastic IP; the CCU gets a public IP with no inbound rules"
+fi
 ebs_default=$(aws ec2 get-ebs-encryption-by-default --region "$REGION" --query EbsEncryptionByDefault --output text 2>/dev/null || echo unknown)
-[ "$ebs_default" = "True" ] && pass "EBS encryption by default is on" || warn "EBS encryption by default is $ebs_default (Security Hub EC2.7): aws ec2 enable-ebs-encryption-by-default"
+pass "CCU disk is encrypted explicitly (account-wide EBS default encryption is $ebs_default and is left unchanged)"
 
 section "IoT Core"
 ep=$(aws iot describe-endpoint --region "$REGION" --endpoint-type iot:Data-ATS --query endpointAddress --output text 2>/dev/null) \
@@ -85,7 +93,8 @@ if aws iot get-v2-logging-options --region "$REGION" >/dev/null 2>&1; then
     fail "IoT logging is already configured in this account/region: set enableIotLogging=false in infra/cdk.json"
   else pass "IoT logging already configured (enableIotLogging=false, OK)"; fi
 else
-  pass "IoT logging not configured yet (the stack will enable it)"
+  if [ "$ENABLE_IOT_LOGGING" = "true" ]; then pass "IoT logging not configured yet (the stack will enable it account-wide)"
+  else pass "IoT logging left untouched (enableIotLogging=false)"; fi
 fi
 aws iot describe-thing --region "$REGION" --thing-name "$THING" >/dev/null 2>&1 \
   && { [ "$existing" = "NONE" ] && fail "thing $THING already exists outside this stack: change ccuThingName" || pass "thing $THING belongs to the existing stack"; } \
@@ -109,6 +118,17 @@ aws transcribe list-vocabularies --region "$REGION" --max-results 1 >/dev/null 2
   && pass "Amazon Transcribe available" || warn "cannot call Amazon Transcribe in $REGION (permissions?); voice input would not work"
 aws cognito-idp list-user-pools --region "$REGION" --max-results 1 >/dev/null 2>&1 \
   && pass "Amazon Cognito available" || fail "cannot call Amazon Cognito in $REGION"
+
+section "Cost guard"
+budgets=$(aws budgets describe-budgets --account-id "$ACCOUNT" --query 'length(Budgets)' --output text 2>/dev/null || echo 0)
+if [ "$budgets" != "0" ] && [ "$budgets" != "None" ]; then
+  pass "AWS Budgets: $budgets budget(s) configured"
+else
+  warn "no AWS Budget: create a free alert, e.g. USD 20/month -> Billing console > Budgets > Create budget (monthly cost budget, e-mail at 80%)"
+fi
+[ "$ENABLE_WAF" = "true" ] && warn "enableWaf=true: WAF web ACL costs ~USD 9/month"
+[ "$NAT" = "true" ] && warn "natGateway=true: NAT gateway costs ~USD 1.4/day"
+[ "$(ctx cognitoPlus false)" = "true" ] && warn "cognitoPlus=true: Cognito Plus is billed per active user"
 
 echo
 if [ "$FAILS" -eq 0 ]; then

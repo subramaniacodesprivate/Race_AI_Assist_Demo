@@ -1,6 +1,6 @@
 # AWS cloud architecture
 
-Two CloudFormation stacks, both defined in `infra/` (AWS CDK, TypeScript):
+Two CloudFormation stacks, both defined in `infra/` (AWS CDK, TypeScript). The diagram shows the **hardened profile**. With the default **personal-account profile** (`natGateway`, `enableWaf`, `cognitoPlus`, `enableIotLogging` all `false`), there is no NAT gateway (the CCU sits in a public subnet with a public IP and no inbound rules), no WAF stack, Cognito runs on the Essentials tier, and IoT logging is not configured. See [setup-guide.md](setup-guide.md#2-configure).
 
 | Stack | Region | Contents |
 |---|---|---|
@@ -60,6 +60,17 @@ flowchart TB
   fn --> cw
   apigw --> cw
 ```
+
+## What is shared with other workloads in the account
+
+Everything in `VdvcStack` / `VdvcWaf` is created for this system only, tagged `project=vdvc-demo` and deleted by `make destroy`. The only account-wide touch points:
+
+| Item | Personal profile | Hardened profile |
+|---|---|---|
+| CDK bootstrap | own `CDKToolkit-vdvc` stack, qualifier `vdvc` (never touches `CDKToolkit`) | same |
+| IoT Core logging (one setting per account and region) | not touched | set to ERROR level by the stack, removed on destroy |
+| Bedrock model access | only if you set a model | same |
+| Quotas (VPCs, Lambda concurrency) | 1 VPC, no Elastic IP | 1 VPC, 1 Elastic IP |
 
 ## Resources and why each exists
 

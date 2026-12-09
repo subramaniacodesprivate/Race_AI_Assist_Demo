@@ -43,20 +43,27 @@ Check: the **ci** workflow in GitHub Actions turns green. It runs the Python tes
 
 ## 2. Configure
 
-Edit `infra/cdk.json` → `context`:
+`infra/cdk.json` ships with the **personal-account profile**: lowest cost, and nothing that changes account-wide settings used by other projects in the same account.
 
-| Key | Default | Meaning |
-|---|---|---|
-| `region` | `ap-south-1` | Main region. It must offer IoT Core, Transcribe streaming and Bedrock (Mumbai, Frankfurt and N. Virginia all do) |
-| `ccuThingName` | `ccu-sim-01` | IoT thing / MQTT client id of the simulated CCU |
-| `interpreter` | `bedrock` | `bedrock` or `rules` |
-| `bedrockModelId` | `""` | Empty = rules mode. See step 3 |
-| `languageCode` | `en-US` | Transcribe language, e.g. `de-DE` |
-| `instanceType` | `t4g.small` | Any Graviton type (`t4g.*`, `m7g.*`) |
-| `enableWaf` | `true` | WAF in us-east-1 in front of CloudFront |
-| `enableIotLogging` | `true` | Set `false` if IoT logging is already configured in this account and region (it is an account-wide setting) |
-| `allowLocalhostCors` | `false` | `true` lets `npm run dev` on localhost:5173 call the API |
-| `retainData` | `false` | `true` keeps the table, user pool and log bucket on destroy |
+| Key | Personal profile (default) | Hardened profile | Meaning |
+|---|---|---|---|
+| `region` | `ap-south-1` | | Main region. It must offer IoT Core, Transcribe streaming and Bedrock |
+| `ccuThingName` | `ccu-sim-01` | | IoT thing / MQTT client id of the simulated CCU |
+| `interpreter` | `bedrock` | | `bedrock` or `rules` |
+| `bedrockModelId` | `""` (rules, no Bedrock cost) | a model ID | See step 3 |
+| `languageCode` | `en-US` | | Transcribe language, e.g. `de-DE` |
+| `instanceType` | `t4g.small` | | Any Graviton type |
+| `natGateway` | `false`: CCU in a public subnet with a public IP, **no inbound rules**, no SSH | `true`: private subnet behind a NAT gateway (~USD 1.4/day) | |
+| `enableWaf` | `false` | `true` (~USD 9/month, deploys a us-east-1 stack) | WAF in front of CloudFront |
+| `cognitoPlus` | `false` (Essentials, free tier) | `true` (threat protection, per-user cost) | |
+| `mfaRequired` | `true` | `true` | TOTP MFA for every web user (free) |
+| `enableIotLogging` | `false`: leaves the **account-wide** IoT logging setting alone | `true` | Turn on only in an account where nothing else uses IoT Core |
+| `allowLocalhostCors` | `false` | | `true` lets `npm run dev` on localhost:5173 call the API |
+| `retainData` | `false` | | `true` keeps the table, user pool and log bucket on destroy |
+
+CDK bootstrap is isolated too: `toolkitStackName` is `CDKToolkit-vdvc` and the bootstrap qualifier is `vdvc`, so `make bootstrap` never modifies the default `CDKToolkit` stack another CDK app may use.
+
+Switch to the hardened profile for a shared or official account by setting `natGateway`, `enableWaf`, `cognitoPlus` (and `enableIotLogging` if appropriate) to `true`. [security.md](security.md) explains which findings each choice avoids.
 
 ## 3. Pick an LLM on Amazon Bedrock (optional; rules mode works without it)
 
@@ -79,7 +86,7 @@ If the model call ever fails, the Lambda falls back to rules and the web app sho
 ```bash
 make setup-deploy  # npm dependencies for deploying (CI already runs the full test suite)
 make preflight     # read-only account checks: region, AZs, quotas, IoT logging, Bedrock model, bootstrap
-make bootstrap     # CDK bootstrap in your region AND us-east-1 (needed for the WAF stack)
+make bootstrap     # own CDK bootstrap (CDKToolkit-vdvc); adds us-east-1 only if enableWaf=true
 make preflight     # run again: everything PASS (WARN lines are informational)
 ```
 For local development, `make install && make test` also runs the Python tests (needs Python 3.11+).
@@ -93,7 +100,7 @@ CDK shows the IAM and security-group changes and asks for approval. It takes 10�
 
 Check, using the outputs printed at the end:
 - `WebUrl` opens the sign-in page.
-- In the EC2 console, `CcuInstance` is running with **no public IP**. On first boot it installs packages and may reboot once for a kernel update, so give it about 5 minutes.
+- In the EC2 console, `CcuInstance` is running and its security group has **no inbound rules** (with `natGateway: true` it also has no public IP). On first boot it installs packages and may reboot once for a kernel update, so give it about 5 minutes.
 - Systems Manager → Fleet Manager shows the instance as managed.
 
 ## 6. Give the CCU its IoT identity

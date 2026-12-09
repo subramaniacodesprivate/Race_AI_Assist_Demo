@@ -40,10 +40,13 @@ build-frontend: ## Type-check and build the web app
 synth: sync build-frontend ## Synthesize CloudFormation (with cdk-nag)
 	cd infra && npx cdk synth --quiet
 
-bootstrap: ## One-time CDK bootstrap of the main region and us-east-1 (WAF)
+bootstrap: ## One-time CDK bootstrap, separate from any other CDK app in the account (CDKToolkit-vdvc, qualifier vdvc)
 	cd infra && ACCOUNT=$$(aws sts get-caller-identity --query Account --output text) && \
 	REGION=$$(python3 -c "import json;print(json.load(open('cdk.json'))['context']['region'])") && \
-	npx cdk bootstrap aws://$$ACCOUNT/$$REGION aws://$$ACCOUNT/us-east-1
+	WAF=$$(python3 -c "import json;print(str(json.load(open('cdk.json'))['context'].get('enableWaf', True)).lower())") && \
+	TARGETS="aws://$$ACCOUNT/$$REGION" && if [ "$$WAF" = "true" ]; then TARGETS="$$TARGETS aws://$$ACCOUNT/us-east-1"; fi && \
+	npx cdk bootstrap $$TARGETS --qualifier vdvc --toolkit-stack-name CDKToolkit-vdvc \
+	  --tags project=vdvc-demo
 
 deploy: sync build-frontend ## Deploy all stacks
 	cd infra && npx cdk deploy --all

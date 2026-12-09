@@ -1,5 +1,7 @@
 # Security: avoiding findings in AWS
 
+**Profiles.** Everything below describes the **hardened profile** (set `natGateway`, `enableWaf`, `cognitoPlus` to `true` in `infra/cdk.json`). The default **personal-account profile** saves cost and leaves account-wide settings alone. It knowingly accepts three Security Hub findings that do not matter in a personal account: CCU instance with a public IPv4 address (it still has no inbound rules and no SSH), CloudFront without WAF, and Cognito without threat protection. It also skips the account-level settings below, which would affect other workloads in the account.
+
 Goal: deploying this demo should not add findings in **AWS Security Hub** (AWS Foundational Security Best Practices standard), **Amazon Inspector** or **AWS IoT Device Defender audit**. Two mechanisms enforce this:
 
 1. **cdk-nag (AwsSolutions pack) runs on every `cdk synth`** and fails the build on any unacknowledged finding. Each acknowledged exception in `infra/lib/vdvc-stack.ts` has a written reason (see the table at the end).
