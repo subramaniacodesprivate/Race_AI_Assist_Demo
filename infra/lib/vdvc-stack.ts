@@ -382,7 +382,7 @@ export class VdvcStack extends Stack {
       allowAllOutbound: false,
       description: "VDVC CCU simulator: no inbound; outbound HTTPS + MQTT/TLS only",
     });
-    if (canUiCidr) ccuSg.addIngressRule(ec2.Peer.ipv4(canUiCidr), ec2.Port.tcp(8080), "CAN UI (basic auth) from the presenter's IP only");
+    if (canUiCidr) ccuSg.addIngressRule(ec2.Peer.ipv4(canUiCidr), ec2.Port.tcp(8080), "CAN UI with basic auth, from the presenter IP only");
     ccuSg.addEgressRule(ec2.Peer.anyIpv4(), ec2.Port.tcp(443), "HTTPS: SSM, S3, package repos, AWS APIs");
     ccuSg.addEgressRule(ec2.Peer.anyIpv4(), ec2.Port.tcp(8883), "MQTT over TLS to AWS IoT Core");
 
