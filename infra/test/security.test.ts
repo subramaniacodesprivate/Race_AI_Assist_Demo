@@ -150,3 +150,16 @@ test("direct CAN UI: rejects open-to-the-world and NAT mode", () => {
   assert.throws(() => personalWith({ canUiAllowedCidr: "999.1.1.1/32" }), /IPv4 CIDR/);
   assert.throws(() => personalWith({ canUiAllowedCidr: "203.0.113.7/32", natGateway: true }), /natGateway=false/);
 });
+
+test("security group rule descriptions only use characters EC2 accepts", () => {
+  // EC2: < 256 chars from a-zA-Z0-9. _-:/()#,@[]+=&;{}!$*
+  const allowed = /^[a-zA-Z0-9. _\-:/()#,@\[\]+=&;{}!$*]{0,255}$/;
+  for (const tpl of [Template.fromStack(personalWith({ canUiAllowedCidr: "203.0.113.7/32" })), t]) {
+    for (const sg of Object.values(tpl.findResources("AWS::EC2::SecurityGroup"))) {
+      for (const rule of [...(sg.Properties.SecurityGroupIngress ?? []), ...(sg.Properties.SecurityGroupEgress ?? [])]) {
+        if (rule.Description !== undefined) assert.match(rule.Description, allowed, `invalid rule description: ${rule.Description}`);
+      }
+      assert.match(sg.Properties.GroupDescription, /^[a-zA-Z0-9. _\-:/()#,@\[\]+=&;{}!$*]{0,255}$/);
+    }
+  }
+});
