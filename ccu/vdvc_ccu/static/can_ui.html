@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>VDVC CAN UI</title>
+  <link rel="stylesheet" href="/can_ui.css">
+</head>
+<body>
+  <header>
+    <div>
+      <h1>CAN bus monitor</h1>
+      <p class="sub">Simulated CCU ↔ ESP network on AWS Graviton · DBC <code>specs/can/vdvc.dbc</code></p>
+    </div>
+    <div class="head-right">
+      <label class="speed">Simulated speed
+        <input id="speed" type="number" min="0" max="300" step="5" value="0"> km/h
+        <button id="speed-set" type="button">Set</button>
+      </label>
+      <span id="conn" class="pill pill-off">connecting…</span>
+    </div>
+  </header>
+
+  <main>
+    <section class="panel" id="esp-panel">
+      <h2>ESP ECU <span class="muted">(applied, from 0x3A1)</span></h2>
+      <div id="esp-state" class="esp-state">waiting for VDVC_Status…</div>
+      <div id="levels"></div>
+      <dl class="kv">
+        <dt>Applied seq</dt><dd id="applied-seq">–</dd>
+        <dt>Last reject</dt><dd id="reject">–</dd>
+        <dt>Vehicle speed</dt><dd id="veh-speed">–</dd>
+      </dl>
+    </section>
+
+    <section class="panel" id="events-panel">
+      <h2>What just happened on CAN</h2>
+      <p class="hint">Cyclic frames are hidden here; only content changes are shown. Newest first.</p>
+      <ol id="events"></ol>
+    </section>
+
+    <section class="panel wide">
+      <h2>Frame anatomy <span class="muted">latest VDVC_Request 0x3A0</span></h2>
+      <div id="anatomy" class="anatomy"></div>
+      <h2 class="mt">Frame anatomy <span class="muted">latest VDVC_Status 0x3A1</span></h2>
+      <div id="anatomy-sts" class="anatomy"></div>
+    </section>
+
+    <section class="panel wide">
+      <h2>Message table <span class="muted">(fixed trace, one row per CAN ID)</span></h2>
+      <table>
+        <thead><tr><th>ID</th><th>Name</th><th>Direction</th><th>DLC</th><th>Data</th><th>Cycle</th><th>Count</th><th>E2E</th><th>Signals</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </section>
+  </main>
+  <script src="/can_ui.js"></script>
+</body>
+</html>

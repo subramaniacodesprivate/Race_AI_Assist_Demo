@@ -1,0 +1,25 @@
+# generated copies of specs/ (scripts/sync-specs.sh)
+backend/api/specs/
+ccu/specs/
+
+# python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# node
+node_modules/
+frontend/dist/
+infra/cdk.out/
+infra/cdk.context.json
+
+# local config / secrets — never commit device identities
+*.pem
+*.key
+*.crt
+.env
+.env.*
+frontend/public/config.local.json
+.DS_Store
+*.tsbuildinfo

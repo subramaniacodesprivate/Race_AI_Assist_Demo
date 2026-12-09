@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://vdvc.example/schemas/ack.v1.schema.json",
+  "title": "VDVC command acknowledgement (CCU -> cloud)",
+  "type": "object",
+  "required": ["schema", "cmd_id", "seq", "status", "ts_ms"],
+  "properties": {
+    "schema": { "const": "vdvc.ack.v1" },
+    "cmd_id": { "type": "string" },
+    "seq": { "type": "integer", "minimum": 0, "maximum": 255 },
+    "status": {
+      "enum": ["received", "applied", "rejected", "expired", "duplicate", "timeout", "cancelled"],
+      "description": "received = accepted by the CCU gate and sent on CAN; applied = confirmed by ESP status frame; the rest are terminal failures."
+    },
+    "reason": { "type": "string" },
+    "applied_levels": { "type": "object" },
+    "can": {
+      "type": "object",
+      "properties": {
+        "request_id": { "type": "string", "examples": ["0x3A0"] },
+        "request_name": { "type": "string" },
+        "request_data": { "type": "string", "description": "Hex payload of the first request frame with this seq." },
+        "status_id": { "type": "string", "examples": ["0x3A1"] },
+        "status_name": { "type": "string" },
+        "status_data": { "type": "string" },
+        "changed_signals": { "type": "object", "description": "signal name -> [old, new]" }
+      }
+    },
+    "latency_ms": {
+      "type": "object",
+      "properties": {
+        "cloud_to_ccu": { "type": "integer" },
+        "can_round_trip": { "type": "integer" }
+      }
+    },
+    "ts_ms": { "type": "integer" }
+  }
+}

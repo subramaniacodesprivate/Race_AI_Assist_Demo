@@ -1,0 +1,138 @@
+# Setup guide: deploying into your AWS account
+
+Allow about 45 minutes the first time. Every step ends with a check.
+
+## 0. Prerequisites
+
+| Tool | Check |
+|---|---|
+| AWS CLI v2, admin credentials for the target account | `aws sts get-caller-identity` |
+| Session Manager plugin for the AWS CLI | `session-manager-plugin --version` |
+| Node.js 22 + npm | `node --version` |
+| Python 3.11 or newer | `python3 --version` |
+| Git | `git --version` |
+
+AWS CloudShell has everything except the Session Manager plugin. You only need the plugin on the laptop that opens the CAN UI.
+
+## 1. Get the code into your GitHub
+
+```bash
+unzip vdvc-cloud-demo.zip && cd vdvc-cloud-demo
+git init -b main && git add . && git commit -m "VDVC cloud demo: initial version"
+gh repo create <org-or-user>/vdvc-cloud-demo --private --source . --push
+# or: git remote add origin git@github.com:<org-or-user>/vdvc-cloud-demo.git && git push -u origin main
+```
+Check: the **ci** workflow in GitHub Actions turns green. It runs the Python tests, the frontend build, the CDK assertions and the cdk-nag synth.
+
+## 2. Configure
+
+Edit `infra/cdk.json` → `context`:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `region` | `ap-south-1` | Main region. It must offer IoT Core, Transcribe streaming and Bedrock (Mumbai, Frankfurt and N. Virginia all do) |
+| `ccuThingName` | `ccu-sim-01` | IoT thing / MQTT client id of the simulated CCU |
+| `interpreter` | `bedrock` | `bedrock` or `rules` |
+| `bedrockModelId` | `""` | Empty = rules mode. See step 3 |
+| `languageCode` | `en-US` | Transcribe language, e.g. `de-DE` |
+| `instanceType` | `t4g.small` | Any Graviton type (`t4g.*`, `m7g.*`) |
+| `enableWaf` | `true` | WAF in us-east-1 in front of CloudFront |
+| `enableIotLogging` | `true` | Set `false` if IoT logging is already configured in this account and region (it is an account-wide setting) |
+| `allowLocalhostCors` | `false` | `true` lets `npm run dev` on localhost:5173 call the API |
+| `retainData` | `false` | `true` keeps the table, user pool and log bucket on destroy |
+
+## 3. Pick an LLM on Amazon Bedrock (optional; rules mode works without it)
+
+1. In the Bedrock console of your region, open **Model catalog** and choose a model that supports **tool use with the Converse API**. A small, fast model is enough, for example a Claude Haiku-class or Amazon Nova Lite/Micro-class model.
+2. Make sure your account has access. Some providers ask for a one-time use-case form.
+3. Many models are invoked through a **cross-region inference profile**. List the IDs:
+   ```bash
+   aws bedrock list-inference-profiles --region ap-south-1 \
+     --query "inferenceProfileSummaries[].inferenceProfileId" --output table
+   ```
+   In ap-south-1 the IDs usually start with `apac.`; in eu-central-1 with `eu.`.
+4. Put the ID in `bedrockModelId`.
+
+Check: `aws bedrock-runtime converse --region <region> --model-id <id> --messages '[{"role":"user","content":[{"text":"hi"}]}]'` returns a message.
+
+If the model call ever fails, the Lambda falls back to rules and the web app shows `rules (bedrock fallback)` in step 2 of the trace.
+
+## 4. Install, test, bootstrap
+
+```bash
+make install
+make test          # Python tests, frontend build, CDK assertions, cdk-nag synth
+make bootstrap     # CDK bootstrap in your region AND us-east-1 (needed for the WAF stack)
+```
+Check: `make test` ends with no `ERROR` lines, and bootstrap reports both environments.
+
+## 5. Deploy
+
+```bash
+make deploy        # syncs specs, builds the frontend, deploys VdvcWaf then VdvcStack
+```
+CDK shows the IAM and security-group changes and asks for approval. It takes 10–20 minutes; CloudFront is the slowest part.
+
+Check, using the outputs printed at the end:
+- `WebUrl` opens the sign-in page.
+- In the EC2 console, `CcuInstance` is running with **no public IP**. On first boot it installs packages and may reboot once for a kernel update, so give it about 5 minutes.
+- Systems Manager → Fleet Manager shows the instance as managed.
+
+## 6. Give the CCU its IoT identity
+
+```bash
+make provision
+```
+This creates an X.509 certificate in IoT Core, attaches the least-privilege policy and the thing, stores the cert and key in SSM Parameter Store (key as SecureString), and restarts the CCU services through SSM Run Command.
+
+Check: the script output ends with `Active: active (running)` for `vdvc-ccu-bridge`. In the IoT console → **MQTT test client**, subscribe to `vdvc/v1/ccu-sim-01/state`: a message arrives every second.
+
+## 7. Create a user and sign in
+
+```bash
+make user EMAIL=you@example.com
+```
+Cognito e-mails a temporary password. Open `WebUrl`, sign in and set a new password.
+
+Check: the header pill shows `ccu-sim-01 online · ESP Active · 0 km/h`, and the bars show 5 / 6 / 7 / 4 / 2.
+
+## 8. Open the CAN UI
+
+```bash
+make can-ui        # keep it running; open http://localhost:8080
+```
+Check: the message table shows 0x3A0, 0x3A1 and 0x3A2 at about 100 ms cycle, and "E2E" shows CRC ok.
+
+## 9. Run the demo
+
+Follow [demo-script.md](demo-script.md). Put the web app and the CAN UI side by side.
+
+## 10. Tear down
+
+```bash
+make destroy       # removes the certificate + SSM parameters, then both stacks
+```
+Check: no `Vdvc*` stacks remain in CloudFormation (main region and us-east-1).
+
+---
+
+## Troubleshooting
+
+| Symptom | Where to look | Fix |
+|---|---|---|
+| CCU shows "offline" | `make shell`, then `sudo journalctl -u vdvc-ccu-bridge -n 50` | `identity not provisioned` → run `make provision`. TLS/connect errors → check that the cert is attached to the thing and the policy |
+| `vdvc-ccu-bridge` keeps restarting | `sudo systemctl status vdvc-identity` | SSM parameters missing, or the instance role cannot read them |
+| CAN UI empty | `cat /etc/vdvc/can.env` | `udp_multicast` means the vcan module was unavailable. The demo still works, but `candump` won't show frames |
+| Microphone does nothing | Browser console | Allow microphone access. The page must be on the CloudFront HTTPS URL (or localhost) |
+| "no AWS credentials from Cognito Identity Pool" | Browser console | Sign out and in again; check `identityPoolId` in `/config.json` |
+| Every command says `rules` | Lambda logs (`/aws/lambda/...ApiFunction...`) | Model ID wrong or no access: see step 3 |
+| Ack `expired` | Clock of the CCU | `chronyc tracking` on the instance (AL2023 uses Amazon Time Sync) |
+| Ack `rejected: ... km/h` | CAN UI speed field | Set the speed to 0 to allow ESP off |
+| Deploy fails on `AWS::IoT::Logging` | CloudFormation events | IoT logging already exists in this region: set `enableIotLogging` to `false` |
+| `cdk destroy` fails on the thing | CloudFormation events | Run `./scripts/deprovision-ccu-identity.sh` first (`make destroy` does this) |
+
+### Updating the CCU code
+Change files in `ccu/`, then run `make deploy`. The instance is **replaced** (immutable deploy, `userDataCausesReplacement`). The new instance fetches the same identity from SSM, so you don't need to provision again.
+
+### Local development of the web app
+Set `allowLocalhostCors: true`, deploy, then copy the deployed `/config.json` (from `WebUrl/config.json`) to `frontend/public/config.json` and run `make local-dev`.

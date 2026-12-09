@@ -1,0 +1,24 @@
+{
+  "$comment": "Named setups the driver can request by voice. Levels are absolute (0-10). A preset never lowers ESP stabilization or traction control below the confirmation threshold; that always needs an explicit confirmation.",
+  "version": "1.0.0",
+  "presets": [
+    {
+      "id": "dry_track",
+      "display_name": "Dry track",
+      "description": "Agile setup for a dry circuit.",
+      "levels": { "balance": 6, "brake_balance": 7, "steering_response": 8, "traction_control": 3, "esp_stabilization": 2 }
+    },
+    {
+      "id": "wet_track",
+      "display_name": "Wet track",
+      "description": "Stable setup for a wet or cold circuit.",
+      "levels": { "balance": 4, "brake_balance": 5, "steering_response": 6, "traction_control": 8, "esp_stabilization": 6 }
+    },
+    {
+      "id": "street",
+      "display_name": "Street",
+      "description": "Comfortable, stable road setup.",
+      "levels": { "balance": 5, "brake_balance": 5, "steering_response": 5, "traction_control": 7, "esp_stabilization": 8 }
+    }
+  ]
+}

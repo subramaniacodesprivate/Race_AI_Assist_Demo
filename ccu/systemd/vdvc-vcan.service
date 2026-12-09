@@ -1,0 +1,12 @@
+[Unit]
+Description=VDVC virtual CAN interface (vcan0)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/opt/vdvc/app/scripts/setup-vcan.sh
+
+[Install]
+WantedBy=multi-user.target

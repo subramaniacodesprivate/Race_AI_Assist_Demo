@@ -1,0 +1,36 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Sync specs
+        run: ./scripts/sync-specs.sh
+      - name: Python tests (CCU + API)
+        run: |
+          python -m pip install -q -r ccu/requirements-dev.txt boto3
+          (cd ccu && python -m pytest -q)
+          (cd backend/api && python -m pytest -q)
+      - name: Frontend build
+        run: cd frontend && npm ci && npm run build
+      - name: Infrastructure tests and cdk-nag synth
+        run: |
+          cd infra && npm ci
+          npm run build
+          npm test
+          npx cdk synth --quiet

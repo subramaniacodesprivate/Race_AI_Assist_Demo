@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://vdvc.example/schemas/cmd.v1.schema.json",
+  "title": "VDVC command (cloud -> CCU)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "cmd_id", "seq", "type", "issued_at_ms", "expires_at_ms"],
+  "properties": {
+    "schema": { "const": "vdvc.cmd.v1" },
+    "cmd_id": { "type": "string", "format": "uuid" },
+    "seq": { "type": "integer", "minimum": 1, "maximum": 255, "description": "Short sequence id carried on CAN (ReqSeqId)." },
+    "type": { "enum": ["set_levels", "cancel"] },
+    "issued_at_ms": { "type": "integer", "description": "Unix epoch milliseconds." },
+    "expires_at_ms": { "type": "integer", "description": "The CCU drops the command after this time." },
+    "levels": {
+      "type": "object",
+      "description": "Absolute target levels. Only functions that change are included.",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "balance": { "$ref": "#/$defs/level" },
+        "brake_balance": { "$ref": "#/$defs/level" },
+        "steering_response": { "$ref": "#/$defs/level" },
+        "traction_control": { "$ref": "#/$defs/level" },
+        "esp_stabilization": { "$ref": "#/$defs/level" }
+      }
+    },
+    "previous_levels": { "type": "object", "description": "Levels before the command, used for cancel/rollback." },
+    "confirmed": { "type": "boolean", "default": false, "description": "Driver explicitly confirmed a safety-relevant change." },
+    "target_cmd_id": { "type": "string", "format": "uuid", "description": "For type=cancel: the command to cancel." },
+    "source": { "type": "string", "examples": ["cloud-llm", "cloud-rules"] },
+    "utterance": { "type": "string", "maxLength": 300 }
+  },
+  "allOf": [
+    { "if": { "properties": { "type": { "const": "set_levels" } } }, "then": { "required": ["levels"] } },
+    { "if": { "properties": { "type": { "const": "cancel" } } }, "then": { "required": ["target_cmd_id"] } }
+  ],
+  "$defs": { "level": { "type": "integer", "minimum": 0, "maximum": 10 } }
+}

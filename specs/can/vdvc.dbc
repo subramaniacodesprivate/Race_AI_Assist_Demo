@@ -1,0 +1,76 @@
+VERSION "VDVC 1.0.0"
+
+
+NS_ :
+	NS_DESC_
+	CM_
+	BA_DEF_
+	BA_
+	VAL_
+	BA_DEF_DEF_
+	VAL_TABLE_
+
+BS_:
+
+BU_: CCU ESP
+
+
+BO_ 928 VDVC_Request: 8 CCU
+ SG_ BalanceLvlReq : 0|4@1+ (1,0) [0|10] "" ESP
+ SG_ BrkBalLvlReq : 4|4@1+ (1,0) [0|10] "" ESP
+ SG_ StrRespLvlReq : 8|4@1+ (1,0) [0|10] "" ESP
+ SG_ TrcCtrlLvlReq : 12|4@1+ (1,0) [0|10] "" ESP
+ SG_ EspStabLvlReq : 16|4@1+ (1,0) [0|10] "" ESP
+ SG_ EspOffConfirmed : 20|1@1+ (1,0) [0|1] "" ESP
+ SG_ ReqSeqId : 24|8@1+ (1,0) [0|255] "" ESP
+ SG_ ReqAliveCtr : 48|4@1+ (1,0) [0|15] "" ESP
+ SG_ ReqCRC : 56|8@1+ (1,0) [0|255] "" ESP
+
+BO_ 929 VDVC_Status: 8 ESP
+ SG_ BalanceLvlSts : 0|4@1+ (1,0) [0|10] "" CCU
+ SG_ BrkBalLvlSts : 4|4@1+ (1,0) [0|10] "" CCU
+ SG_ StrRespLvlSts : 8|4@1+ (1,0) [0|10] "" CCU
+ SG_ TrcCtrlLvlSts : 12|4@1+ (1,0) [0|10] "" CCU
+ SG_ EspStabLvlSts : 16|4@1+ (1,0) [0|10] "" CCU
+ SG_ AppliedSeqId : 24|8@1+ (1,0) [0|255] "" CCU
+ SG_ EspState : 32|2@1+ (1,0) [0|3] "" CCU
+ SG_ RejectReason : 34|3@1+ (1,0) [0|7] "" CCU
+ SG_ RejectedSeqId : 40|8@1+ (1,0) [0|255] "" CCU
+ SG_ StsAliveCtr : 48|4@1+ (1,0) [0|15] "" CCU
+ SG_ StsCRC : 56|8@1+ (1,0) [0|255] "" CCU
+
+BO_ 930 ESP_VehicleState: 8 ESP
+ SG_ VehicleSpeed : 0|16@1+ (0.01,0) [0|655.35] "km/h" CCU
+ SG_ YawRate : 16|16@1- (0.01,0) [-327.68|327.67] "deg/s" CCU
+ SG_ VehStAliveCtr : 48|4@1+ (1,0) [0|15] "" CCU
+ SG_ VehStCRC : 56|8@1+ (1,0) [0|255] "" CCU
+
+
+CM_ "Vehicle Dynamics Voice Control (VDVC) demo network. Simulated, not a production vehicle network. E2E protection is AUTOSAR-Profile-1-like (CRC-8 SAE J1850 over Data ID + payload bytes 0..6, 4-bit alive counter) for demonstration only.";
+CM_ BU_ CCU "Connectivity Control Unit (simulated on AWS Graviton). Receives MQTT commands and sends VDVC_Request.";
+CM_ BU_ ESP "ESP ECU (simulated on AWS Graviton). Applies requested levels and reports VDVC_Status.";
+CM_ BO_ 928 "Requested vehicle dynamics levels. Sent cyclically every 100 ms by the CCU. Always carries the full requested set.";
+CM_ BO_ 929 "Applied vehicle dynamics levels as reported by the ESP. Sent cyclically every 100 ms.";
+CM_ BO_ 930 "Vehicle state from the ESP used by the CCU safety gate. Sent cyclically every 100 ms.";
+CM_ SG_ 928 EspOffConfirmed "1 = the driver explicitly confirmed switching ESP stabilization to a level below the confirmation threshold.";
+CM_ SG_ 928 ReqSeqId "Sequence id of the command that produced this request. 0 = no command yet (initial state mirrored from VDVC_Status).";
+CM_ SG_ 928 ReqCRC "CRC-8 SAE J1850 (poly 0x1D, init 0xFF, xorout 0xFF) over Data ID 0x03A0 (low byte, high byte) + bytes 0..6.";
+CM_ SG_ 929 AppliedSeqId "Sequence id of the last request the ESP applied.";
+CM_ SG_ 929 RejectReason "Reason for the last rejected request, see value table.";
+CM_ SG_ 929 StsCRC "CRC-8 SAE J1850 over Data ID 0x03A1 (low byte, high byte) + bytes 0..6.";
+CM_ SG_ 930 VehStCRC "CRC-8 SAE J1850 over Data ID 0x03A2 (low byte, high byte) + bytes 0..6.";
+
+BA_DEF_ BO_ "GenMsgCycleTime" INT 0 10000;
+BA_DEF_ BO_ "GenMsgSendType" STRING ;
+BA_DEF_ "BusType" STRING ;
+BA_DEF_DEF_ "GenMsgCycleTime" 0;
+BA_DEF_DEF_ "GenMsgSendType" "Cyclic";
+BA_DEF_DEF_ "BusType" "CAN";
+BA_ "BusType" "CAN";
+BA_ "GenMsgCycleTime" BO_ 928 100;
+BA_ "GenMsgCycleTime" BO_ 929 100;
+BA_ "GenMsgCycleTime" BO_ 930 100;
+
+VAL_ 928 EspOffConfirmed 0 "NotConfirmed" 1 "Confirmed" ;
+VAL_ 929 EspState 0 "Init" 1 "Active" 2 "Degraded" 3 "Fault" ;
+VAL_ 929 RejectReason 0 "None" 1 "OutOfRange" 2 "CrcError" 3 "AliveCounterError" 4 "NotConfirmed" 5 "VehicleStateNotAllowed" ;

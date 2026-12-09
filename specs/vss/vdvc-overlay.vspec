@@ -1,0 +1,144 @@
+# VSS overlay for Vehicle Dynamics Voice Control (VDVC)
+#
+# Standard COVESA VSS only models ESC/TCS as enabled/engaged/error flags
+# (Vehicle.ADAS.ESC.*, Vehicle.ADAS.TCS.*). Driver-selectable tuning levels
+# are not part of the standard catalog, so they are added here as an overlay.
+#
+# The vss2dbc / dbc2vss blocks follow the Eclipse KUKSA CAN provider format:
+#   vss2dbc: VSS *target* value  -> CAN request signal (VDVC_Request, 0x3A0)
+#   dbc2vss: CAN status signal   -> VSS *actual* value (VDVC_Status, 0x3A1)
+#
+# Build a KUKSA mapping file from it (optional, future setup):
+#   vspec export json -e vss2dbc,dbc2vss,dbc -u units.yaml \
+#     -s VehicleSignalSpecification.vspec -l vdvc-overlay.vspec \
+#     -o vss_dbc.json --pretty
+#
+# The current demo does NOT run a KUKSA databroker. The CCU bridge maps MQTT
+# commands to CAN directly using specs/functions.json, which carries the same
+# vss_path for every function so the two stay aligned.
+
+Vehicle.Chassis.VehicleDynamics:
+  type: branch
+  description: Driver-selectable vehicle dynamics levels (VDVC demo extension).
+
+Vehicle.Chassis.VehicleDynamics.Balance:
+  type: branch
+  description: Freerolling balance.
+
+Vehicle.Chassis.VehicleDynamics.Balance.Level:
+  type: actuator
+  datatype: uint8
+  min: 0
+  max: 10
+  description: Freerolling balance level. Higher = more rotation on corner entry.
+  vss2dbc:
+    signal: BalanceLvlReq
+  dbc2vss:
+    signal: BalanceLvlSts
+    interval_ms: 100
+
+Vehicle.Chassis.VehicleDynamics.BrakeBalance:
+  type: branch
+  description: Front/rear brake force distribution.
+
+Vehicle.Chassis.VehicleDynamics.BrakeBalance.Level:
+  type: actuator
+  datatype: uint8
+  min: 0
+  max: 10
+  description: Brake balance level. Higher = more brake force on the rear axle.
+  vss2dbc:
+    signal: BrkBalLvlReq
+  dbc2vss:
+    signal: BrkBalLvlSts
+    interval_ms: 100
+
+Vehicle.Chassis.VehicleDynamics.SteeringResponse:
+  type: branch
+  description: Steering response including rear-wheel steering support.
+
+Vehicle.Chassis.VehicleDynamics.SteeringResponse.Level:
+  type: actuator
+  datatype: uint8
+  min: 0
+  max: 10
+  description: Steering response level. Higher = sharper, more direct turn-in.
+  vss2dbc:
+    signal: StrRespLvlReq
+  dbc2vss:
+    signal: StrRespLvlSts
+    interval_ms: 100
+
+Vehicle.Chassis.VehicleDynamics.TractionControl:
+  type: branch
+  description: Traction control tuning.
+
+Vehicle.Chassis.VehicleDynamics.TractionControl.Level:
+  type: actuator
+  datatype: uint8
+  min: 0
+  max: 10
+  description: Traction control level. Higher = more intervention, less slip.
+  vss2dbc:
+    signal: TrcCtrlLvlReq
+  dbc2vss:
+    signal: TrcCtrlLvlSts
+    interval_ms: 100
+
+Vehicle.Chassis.VehicleDynamics.EspStabilization:
+  type: branch
+  description: ESP / IVC yaw stabilization tuning.
+
+Vehicle.Chassis.VehicleDynamics.EspStabilization.Level:
+  type: actuator
+  datatype: uint8
+  min: 0
+  max: 10
+  description: ESP stabilization level. 0 = off. Values below 1 need driver confirmation.
+  vss2dbc:
+    signal: EspStabLvlReq
+  dbc2vss:
+    signal: EspStabLvlSts
+    interval_ms: 100
+
+Vehicle.Chassis.VehicleDynamics.EspStabilization.IsOffConfirmed:
+  type: actuator
+  datatype: boolean
+  description: Driver confirmed switching ESP stabilization off.
+  vss2dbc:
+    signal: EspOffConfirmed
+    transform:
+      mapping:
+        - from: false
+          to: 0
+        - from: true
+          to: 1
+
+Vehicle.Chassis.VehicleDynamics.EspState:
+  type: sensor
+  datatype: string
+  allowed: ['INIT', 'ACTIVE', 'DEGRADED', 'FAULT']
+  description: Operating state of the ESP vehicle dynamics function.
+  dbc2vss:
+    signal: EspState
+    interval_ms: 100
+    transform:
+      mapping:
+        - from: 0
+          to: INIT
+        - from: 1
+          to: ACTIVE
+        - from: 2
+          to: DEGRADED
+        - from: 3
+          to: FAULT
+
+# Standard VSS signal reused as-is (no overlay definition needed, only mapping)
+Vehicle.Speed:
+  type: sensor
+  datatype: float
+  unit: km/h
+  description: Vehicle speed.
+  dbc2vss:
+    signal: VehicleSpeed
+    interval_ms: 100

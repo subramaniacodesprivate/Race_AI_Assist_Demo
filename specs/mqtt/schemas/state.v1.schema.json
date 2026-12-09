@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://vdvc.example/schemas/state.v1.schema.json",
+  "title": "VDVC vehicle state (CCU -> cloud)",
+  "type": "object",
+  "required": ["schema", "levels", "ts_ms"],
+  "properties": {
+    "schema": { "const": "vdvc.state.v1" },
+    "levels": {
+      "type": "object",
+      "description": "Levels as reported by the ESP (VDVC_Status), not as requested.",
+      "properties": {
+        "balance": { "type": "integer" },
+        "brake_balance": { "type": "integer" },
+        "steering_response": { "type": "integer" },
+        "traction_control": { "type": "integer" },
+        "esp_stabilization": { "type": "integer" }
+      }
+    },
+    "esp_state": { "enum": ["Init", "Active", "Degraded", "Fault", "Unknown"] },
+    "vehicle_speed_kph": { "type": "number" },
+    "applied_seq": { "type": "integer" },
+    "can_ok": { "type": "boolean", "description": "False if VDVC_Status has not been received for > 500 ms." },
+    "ts_ms": { "type": "integer" }
+  }
+}

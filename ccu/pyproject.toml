@@ -1,0 +1,14 @@
+[project]
+name = "vdvc-ccu"
+version = "1.0.0"
+description = "VDVC CCU simulator: MQTT->CAN bridge, ESP ECU simulator and CAN trace UI"
+requires-python = ">=3.11"
+
+[project.scripts]
+vdvc-ccu-bridge = "vdvc_ccu.mqtt_link:main"
+vdvc-esp-sim = "vdvc_ccu.esp_sim:main"
+vdvc-can-ui = "vdvc_ccu.can_ui:main"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

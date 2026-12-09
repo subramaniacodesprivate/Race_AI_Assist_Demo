@@ -1,0 +1,58 @@
+{
+  "$comment": "Single source of truth for the vehicle-dynamics functions. Used by the API Lambda, the CCU bridge, the ESP simulator and the frontend. Run scripts/sync-specs.sh after editing.",
+  "version": "1.0.0",
+  "level_min": 0,
+  "level_max": 10,
+  "functions": [
+    {
+      "id": "balance",
+      "display_name": "Balance",
+      "description": "Freerolling balance. Higher = more rotation / oversteer tendency on corner entry. Lower = more stable, understeer-biased.",
+      "can_request_signal": "BalanceLvlReq",
+      "can_status_signal": "BalanceLvlSts",
+      "vss_path": "Vehicle.Chassis.VehicleDynamics.Balance.Level",
+      "default_level": 5,
+      "safety": { "min_without_confirmation": 0 }
+    },
+    {
+      "id": "brake_balance",
+      "display_name": "Brake Balance",
+      "description": "Front/rear brake force distribution. Higher = more brake force to the rear axle (more rotation under braking). Lower = more front-biased (more stable).",
+      "can_request_signal": "BrkBalLvlReq",
+      "can_status_signal": "BrkBalLvlSts",
+      "vss_path": "Vehicle.Chassis.VehicleDynamics.BrakeBalance.Level",
+      "default_level": 6,
+      "safety": { "min_without_confirmation": 0 }
+    },
+    {
+      "id": "steering_response",
+      "display_name": "Steering Response",
+      "description": "Steering response including rear-wheel steering support. Higher = sharper, more direct turn-in. Lower = calmer, more progressive.",
+      "can_request_signal": "StrRespLvlReq",
+      "can_status_signal": "StrRespLvlSts",
+      "vss_path": "Vehicle.Chassis.VehicleDynamics.SteeringResponse.Level",
+      "default_level": 7,
+      "safety": { "min_without_confirmation": 0 }
+    },
+    {
+      "id": "traction_control",
+      "display_name": "Traction Control",
+      "description": "Traction control intervention. Higher = more intervention, less wheel slip allowed. Lower = more slip allowed.",
+      "can_request_signal": "TrcCtrlLvlReq",
+      "can_status_signal": "TrcCtrlLvlSts",
+      "vss_path": "Vehicle.Chassis.VehicleDynamics.TractionControl.Level",
+      "default_level": 4,
+      "safety": { "min_without_confirmation": 1 }
+    },
+    {
+      "id": "esp_stabilization",
+      "display_name": "ESP Stabilization",
+      "description": "ESP / IVC yaw stabilization intervention. Higher = earlier and stronger intervention. 0 = stabilization off.",
+      "can_request_signal": "EspStabLvlReq",
+      "can_status_signal": "EspStabLvlSts",
+      "vss_path": "Vehicle.Chassis.VehicleDynamics.EspStabilization.Level",
+      "default_level": 2,
+      "safety": { "min_without_confirmation": 1, "max_speed_kph_for_off": 60 }
+    }
+  ]
+}
