@@ -2,7 +2,7 @@
 SHELL := /bin/bash
 PY ?= python3
 
-.PHONY: help sync install test test-ccu test-api test-infra build-frontend synth bootstrap deploy provision user can-ui shell destroy local-dev
+.PHONY: help sync install setup-deploy preflight test test-ccu test-api test-infra build-frontend synth bootstrap deploy provision user can-ui shell destroy local-dev
 
 help: ## Show targets
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "}{printf "  %-16s %s\n", $$1, $$2}'
@@ -14,6 +14,14 @@ install: ## Install all dev dependencies (Python venv + npm)
 	$(PY) -m venv .venv && . .venv/bin/activate && pip install -q -r ccu/requirements-dev.txt boto3
 	cd frontend && npm ci
 	cd infra && npm ci
+
+setup-deploy: ## Deploy-only dependencies (npm), cache in /tmp to fit the 1 GB CloudShell home
+	cd frontend && npm ci --no-audit --no-fund --cache /tmp/npm-cache
+	cd infra && npm ci --no-audit --no-fund --cache /tmp/npm-cache
+	rm -rf /tmp/npm-cache
+
+preflight: ## Read-only checks of the AWS account before deploying
+	bash ./scripts/preflight.sh
 
 test: sync test-ccu test-api build-frontend test-infra ## Run every test and the security-checked synth
 
