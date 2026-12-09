@@ -1,17 +1,24 @@
 """CAN trace UI for the demo, served on the Graviton instance.
 
-Binds to 127.0.0.1 only. Reach it through an SSM Session Manager port-forward:
+Default: binds to 127.0.0.1 only. Reach it through an SSM Session Manager port-forward:
     aws ssm start-session --target <instance-id> \
       --document-name AWS-StartPortForwardingSession \
       --parameters '{"portNumber":["8080"],"localPortNumber":["8080"]}'
 then open http://localhost:8080
+
+Optional direct access (`make can-ui-allow IP=<your ip>`): binds to 0.0.0.0, the security
+group allows port 8080 only from that IP, and every request needs HTTP basic auth
+(user "vdvc", password generated on the instance; `make can-ui-password` shows it).
 """
 
 from __future__ import annotations
 
+import base64
+import binascii
 import json
 import logging
 import os
+import secrets
 import threading
 import time
 from collections import deque
@@ -130,8 +137,25 @@ class SimRequest(BaseModel):
     speed_kph: float = Field(ge=0, le=300)
 
 
-def create_app(model: TraceModel, sim_file: Path) -> FastAPI:
+def _authorized(header: str | None, password: str) -> bool:
+    if not header or not header.startswith("Basic "):
+        return False
+    try:
+        user, _, given = base64.b64decode(header[6:]).decode("utf-8").partition(":")
+    except (binascii.Error, UnicodeDecodeError):
+        return False
+    return secrets.compare_digest(user.encode(), b"vdvc") & secrets.compare_digest(given.encode(), password.encode())
+
+
+def create_app(model: TraceModel, sim_file: Path, password: str | None = None) -> FastAPI:
     app = FastAPI(title="VDVC CAN UI", docs_url=None, redoc_url=None, openapi_url=None)
+
+    if password:
+        @app.middleware("http")
+        async def basic_auth(request, call_next):
+            if not _authorized(request.headers.get("authorization"), password):
+                return Response(status_code=401, headers={"WWW-Authenticate": 'Basic realm="VDVC CAN UI", charset="UTF-8"', "Cache-Control": "no-store"})
+            return await call_next(request)
     static = Path(__file__).parent / "static"
     sec_headers = {
         "Cache-Control": "no-store",
@@ -199,8 +223,11 @@ def main() -> None:
     logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"), format="%(asctime)s %(name)s %(levelname)s %(message)s")
     model = TraceModel(Codec())
     start_listener(model, make_bus())
-    app = create_app(model, Path(os.environ.get("VDVC_SIM_FILE", "/var/lib/vdvc/sim.json")))
+    password = os.environ.get("CAN_UI_PASSWORD") or None
     host = os.environ.get("CAN_UI_HOST", "127.0.0.1")
+    if host not in ("127.0.0.1", "::1", "localhost") and not password:
+        raise SystemExit("refusing to listen on a non-loopback address without CAN_UI_PASSWORD")
+    app = create_app(model, Path(os.environ.get("VDVC_SIM_FILE", "/var/lib/vdvc/sim.json")), password)
     uvicorn.run(app, host=host, port=int(os.environ.get("CAN_UI_PORT", "8080")), log_level="warning", server_header=False)
 
 

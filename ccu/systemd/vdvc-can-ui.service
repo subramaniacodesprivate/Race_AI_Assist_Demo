@@ -1,5 +1,5 @@
 [Unit]
-Description=VDVC CAN trace UI (127.0.0.1:8080, reach it via SSM port forwarding)
+Description=VDVC CAN trace UI (port 8080: loopback + SSM tunnel by default, or direct with password)
 After=vdvc-vcan.service
 Requires=vdvc-vcan.service
 
@@ -10,6 +10,8 @@ EnvironmentFile=/etc/vdvc/vdvc.env
 EnvironmentFile=-/etc/vdvc/can.env
 Environment=CAN_UI_HOST=127.0.0.1
 Environment=CAN_UI_PORT=8080
+# Written by install.sh only when direct access is enabled (overrides CAN_UI_HOST, sets CAN_UI_PASSWORD)
+EnvironmentFile=-/etc/vdvc/can-ui.env
 ExecStart=/opt/vdvc/venv/bin/python -m vdvc_ccu.can_ui
 Restart=always
 RestartSec=3

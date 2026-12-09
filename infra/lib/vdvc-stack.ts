@@ -39,6 +39,12 @@ export interface VdvcStackProps extends StackProps {
    * and no SSH (Session Manager only). Saves the NAT gateway cost in personal accounts.
    */
   natGateway: boolean;
+  /**
+   * "" (default): CAN UI only via SSM port forwarding.
+   * "<ip>/32": CAN UI reachable at http://<instance public DNS>:8080 from this CIDR only,
+   * with HTTP basic auth (password generated on the instance). Needs natGateway=false.
+   */
+  canUiAllowedCidr?: string;
 }
 
 const REPO = path.resolve(__dirname, "..", "..");
@@ -363,7 +369,20 @@ export class VdvcStack extends Stack {
       },
     });
 
-    const ccuSg = new ec2.SecurityGroup(this, "CcuSg", { vpc, allowAllOutbound: false, description: "VDVC CCU simulator: no inbound; outbound HTTPS + MQTT/TLS only" });
+    const canUiCidr = (props.canUiAllowedCidr ?? "").trim();
+    if (canUiCidr) {
+      const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\/(\d{1,2})$/.exec(canUiCidr);
+      if (!m || m.slice(1, 5).some((o) => Number(o) > 255) || Number(m[5]) < 24 || Number(m[5]) > 32) {
+        throw new Error(`canUiAllowedCidr must be an IPv4 CIDR between /24 and /32 (e.g. 203.0.113.7/32), got "${canUiCidr}"`);
+      }
+      if (props.natGateway) throw new Error("canUiAllowedCidr needs natGateway=false (the CCU has no public IP behind a NAT gateway); use make can-ui instead.");
+    }
+    const ccuSg = new ec2.SecurityGroup(this, "CcuSg", {
+      vpc,
+      allowAllOutbound: false,
+      description: "VDVC CCU simulator: no inbound; outbound HTTPS + MQTT/TLS only",
+    });
+    if (canUiCidr) ccuSg.addIngressRule(ec2.Peer.ipv4(canUiCidr), ec2.Port.tcp(8080), "CAN UI (basic auth) from the presenter's IP only");
     ccuSg.addEgressRule(ec2.Peer.anyIpv4(), ec2.Port.tcp(443), "HTTPS: SSM, S3, package repos, AWS APIs");
     ccuSg.addEgressRule(ec2.Peer.anyIpv4(), ec2.Port.tcp(8883), "MQTT over TLS to AWS IoT Core");
 
@@ -389,7 +408,7 @@ export class VdvcStack extends Stack {
       `aws s3 cp s3://${ccuAsset.s3BucketName}/${ccuAsset.s3ObjectKey} /tmp/ccu.zip --region ${Aws.REGION}`,
       "rm -rf /opt/vdvc/src && mkdir -p /opt/vdvc/src && python3 -m zipfile -e /tmp/ccu.zip /opt/vdvc/src && rm -f /tmp/ccu.zip",
       "chmod +x /opt/vdvc/src/scripts/*.sh",
-      `cd /opt/vdvc/src && ./scripts/install.sh ${thing}`,
+      `cd /opt/vdvc/src && ./scripts/install.sh ${thing}${canUiCidr ? " --can-ui-public" : ""}`,
     );
 
     const instance = new ec2.Instance(this, "CcuInstance", {
@@ -432,6 +451,9 @@ export class VdvcStack extends Stack {
     new CfnOutput(this, "CcuThingName", { value: thing });
     new CfnOutput(this, "CcuPolicyName", { value: ccuPolicy.ref });
     new CfnOutput(this, "CcuInstanceId", { value: instance.instanceId });
+    if (canUiCidr) {
+      new CfnOutput(this, "CanUiUrl", { value: `http://${instance.instancePublicDnsName}:8080`, description: `Reachable from ${canUiCidr} only; user vdvc, password: make can-ui-password` });
+    }
     new CfnOutput(this, "OpenCanUi", {
       value: `aws ssm start-session --region ${Aws.REGION} --target ${instance.instanceId} --document-name AWS-StartPortForwardingSession --parameters portNumber=8080,localPortNumber=8080`,
     });

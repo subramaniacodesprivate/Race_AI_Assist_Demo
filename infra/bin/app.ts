@@ -36,6 +36,7 @@ new VdvcStack(app, `${prefix}Stack`, {
   cognitoPlus: bool("cognitoPlus", true),
   mfaRequired: bool("mfaRequired", true),
   natGateway: bool("natGateway", true),
+  canUiAllowedCidr: ctx("canUiAllowedCidr", ""),
 });
 
 Tags.of(app).add("project", "vdvc-demo");

@@ -123,9 +123,21 @@ Check: the header pill shows `ccu-sim-01 online · ESP Active · 0 km/h`, and th
 
 ## 8. Open the CAN UI
 
+The CAN UI runs on the CCU instance. Two ways to open it:
+
+**A. Direct in the browser (personal profile, simplest).** Opens port 8080 to **your IP only**, with a password generated on the instance:
+```bash
+# 1. on your laptop, open https://checkip.amazonaws.com and note the address
+make can-ui-allow IP=<that address>    # redeploys; the CCU instance is replaced (~5 min, identity is kept)
+make can-ui-password                    # prints the URL, user "vdvc" and the password
+```
+Open the printed `http://ec2-….compute.amazonaws.com:8080` (the same address the EC2 console shows as *Public IPv4 DNS*) and log in. If your IP changes (another network), run `make can-ui-allow` again. `make can-ui-close` returns to tunnel-only. The page is plain HTTP, so use it on trusted networks.
+
+**B. Session Manager tunnel (no open port, works with both profiles).** From a laptop with the AWS CLI and the Session Manager plugin:
 ```bash
 make can-ui        # keep it running; open http://localhost:8080
 ```
+
 Check: the message table shows 0x3A0, 0x3A1 and 0x3A2 at about 100 ms cycle, and "E2E" shows CRC ok.
 
 ## 9. Run the demo
