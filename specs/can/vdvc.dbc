@@ -47,7 +47,7 @@ BO_ 930 ESP_VehicleState: 8 ESP
 
 
 CM_ "Vehicle Dynamics Voice Control (VDVC) demo network. Simulated, not a production vehicle network. E2E protection is AUTOSAR-Profile-1-like (CRC-8 SAE J1850 over Data ID + payload bytes 0..6, 4-bit alive counter) for demonstration only.";
-CM_ BU_ CCU "Connectivity Control Unit (simulated on AWS Graviton). Receives MQTT commands and sends VDVC_Request.";
+CM_ BU_ CCU "Connectivity Control Unit (simulated on AWS Graviton). Runs tool2can-MCP and sends VDVC_Request.";
 CM_ BU_ ESP "ESP ECU (simulated on AWS Graviton). Applies requested levels and reports VDVC_Status.";
 CM_ BO_ 928 "Requested vehicle dynamics levels. Sent cyclically every 100 ms by the CCU. Always carries the full requested set.";
 CM_ BO_ 929 "Applied vehicle dynamics levels as reported by the ESP. Sent cyclically every 100 ms.";

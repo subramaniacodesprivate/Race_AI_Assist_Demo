@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 # Installs the VDVC CCU simulator on Amazon Linux 2023 (arm64 / Graviton).
 # Called by EC2 user data with the unpacked CDK asset as working directory:
-#   ./scripts/install.sh <thing-name> [--can-ui-public]
+#   ./scripts/install.sh <ccu-id> <vehicle-channel-arn> [--can-ui-public]
 #   --can-ui-public: CAN UI listens on 0.0.0.0:8080 with a generated basic-auth password
 #                    (the security group limits port 8080 to one IP)
 # Safe to re-run (idempotent) to deploy a new version.
 set -euo pipefail
 
-THING_NAME=${1:?usage: install.sh <thing-name> [--can-ui-public]}
-CAN_UI_PUBLIC=${2:-}
+CCU_ID=${1:?usage: install.sh <ccu-id> <vehicle-channel-arn> [--can-ui-public]}
+CHANNEL_ARN=${2:?usage: install.sh <ccu-id> <vehicle-channel-arn> [--can-ui-public]}
+CAN_UI_PUBLIC=${3:-}
+REGION=$(echo "$CHANNEL_ARN" | cut -d: -f4)
 SRC_DIR=$(cd "$(dirname "$0")/.." && pwd)
 APP_DIR=/opt/vdvc/app
 VENV=/opt/vdvc/venv
@@ -40,7 +42,10 @@ chown -R root:root "$APP_DIR" && chmod -R go-w "$APP_DIR"
 "$VENV/bin/pip" install -q -r "$APP_DIR/requirements.txt"
 
 cat > /etc/vdvc/vdvc.env <<EOF
-VDVC_THING_NAME=${THING_NAME}
+VDVC_CCU_ID=${CCU_ID}
+VDVC_VEHICLE_CHANNEL_ARN=${CHANNEL_ARN}
+AWS_REGION=${REGION}
+AWS_DEFAULT_REGION=${REGION}
 VDVC_SPECS_DIR=${APP_DIR}/specs
 VDVC_SIM_FILE=/var/lib/vdvc/sim.json
 PYTHONPATH=${APP_DIR}
@@ -60,9 +65,15 @@ else
 fi
 
 echo "== systemd units =="
+# v1 units (MQTT bridge, IoT identity) are gone in v2
+for old in vdvc-ccu-bridge vdvc-identity; do
+  systemctl disable --now "$old.service" 2>/dev/null || true
+  rm -f "/etc/systemd/system/$old.service"
+done
+rm -rf /etc/vdvc/certs /etc/vdvc/iot.env
 install -m 0644 "$SRC_DIR"/systemd/*.service /etc/systemd/system/
 systemctl daemon-reload
-systemctl enable vdvc-vcan.service vdvc-identity.service vdvc-esp-sim.service vdvc-ccu-bridge.service vdvc-can-ui.service
+systemctl enable vdvc-vcan.service vdvc-esp-sim.service vdvc-tool2can-mcp.service vdvc-v2c-pipeline.service vdvc-can-ui.service
 
 needs_reboot() {
   # dnf needs-restarting -r: exit 1 = reboot required, 0 = not required
@@ -73,9 +84,8 @@ needs_reboot() {
 
 if ! needs_reboot; then
   systemctl restart vdvc-vcan.service
-  systemctl restart vdvc-esp-sim.service vdvc-can-ui.service
-  systemctl restart vdvc-identity.service || echo "identity not provisioned yet; bridge will start once it is"
-  systemctl restart vdvc-ccu-bridge.service || true
+  systemctl restart vdvc-esp-sim.service vdvc-can-ui.service vdvc-tool2can-mcp.service
+  systemctl restart vdvc-v2c-pipeline.service
   echo "installed and started"
 else
   echo "kernel or core libraries updated; rebooting to apply them (services start on boot)"

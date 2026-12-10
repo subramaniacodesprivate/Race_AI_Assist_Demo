@@ -1,5 +1,5 @@
 {
-  "$comment": "Single source of truth for the vehicle-dynamics functions. Used by the API Lambda, the CCU bridge, the ESP simulator and the frontend. Run scripts/sync-specs.sh after editing.",
+  "$comment": "Single source of truth for the vehicle-dynamics functions. Used by tool2can-MCP and the bridge on the CCU, the ESP simulator and the gateway. Run scripts/sync-specs.sh after editing.",
   "version": "1.0.0",
   "level_min": 0,
   "level_max": 10,

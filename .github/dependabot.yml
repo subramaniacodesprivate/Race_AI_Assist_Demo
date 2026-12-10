@@ -3,11 +3,17 @@ updates:
   - package-ecosystem: pip
     directory: /ccu
     schedule: { interval: weekly }
-  - package-ecosystem: npm
-    directory: /frontend
+  - package-ecosystem: pip
+    directory: /gateway
+    schedule: { interval: weekly }
+  - package-ecosystem: docker
+    directory: /gateway
     schedule: { interval: weekly }
   - package-ecosystem: npm
     directory: /infra
+    schedule: { interval: weekly }
+  - package-ecosystem: gradle
+    directory: /android
     schedule: { interval: weekly }
   - package-ecosystem: github-actions
     directory: /

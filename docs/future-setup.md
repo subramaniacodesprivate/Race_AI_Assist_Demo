@@ -1,40 +1,34 @@
-# Future setup: Android app ↔ LLM / AiBox ↔ CCU ↔ ESP (next scope)
+# Future setup
 
-This is **not** built yet. This document shows how the current repo is prepared for it, so the migration replaces components without redesigning the contracts.
+v2 already matches the reference data flow (phone → KVS WebRTC → gateway → Nova 2 Sonic /
+Claude Sonnet → tool2can-MCP → CAN). These are the next steps, ordered by value.
 
 ```mermaid
 flowchart LR
-  HU[AMG head unit<br/>mic + speaker] <-->|Android Auto| APP[Smartphone app]
-  APP -->|online: GSM| AWS[AWS: Transcribe + Bedrock<br/>same Lambda logic]
-  APP -->|offline: USB| AIBOX[AiBox<br/>edge ASR + small LLM]
-  AWS -->|MQTT vdvc/v1/ccu/cmd| CCU[CCU<br/>V2C pipeline]
-  AIBOX -->|Ethernet, same cmd JSON| CCU
+  HU[Head unit<br/>mic + speaker] <-->|Android Auto / USB| APP[VDVC Voice app]
+  APP <-->|GSM · KVS WebRTC| GW[Gateway<br/>ECS on EC2, host network]
+  GW <--> SONIC[Nova 2 Sonic]
+  GW --> SONNET[Claude Sonnet<br/>+ RAG / knowledge graph]
+  APP <-->|Wi-Fi Direct · MCP| CCU[Real CCU<br/>tool2can-MCP]
   CCU -->|CAN FD| ESP[ESP]
+  CCU -.->|offline| EDGE[On-board assistant<br/>same MCP tools]
 ```
 
-## What stays the same
-
-| Contract | Today | Future |
+| Step | What changes | What stays |
 |---|---|---|
-| LLM tool schema (`specs/llm/tools.json`) | Bedrock in Lambda | Same schema for Bedrock **and** the AiBox model (constrained decoding to this JSON schema) |
-| Planner + validation (`backend/api/vdvc_api/planner.py`) | Lambda | Same module, reused on the AiBox (pure Python, no AWS dependency) |
-| Command JSON (`specs/mqtt/schemas/cmd.v1.schema.json`) | MQTT from IoT Core | MQTT from IoT Core (online) and from the AiBox over Ethernet (offline) |
-| CCU gate + DBC encoding (`ccu/vdvc_ccu/bridge.py`) | Python on Graviton | Port to the CCU target (C++/Rust, or keep Python on a Linux CCU) |
-| CAN signals (`specs/can/vdvc.dbc`) | Classic CAN, 8 bytes | CAN FD (up to 64 bytes): per-corner parameter sets, more parameters |
+| **Wake word** "Hey Jarvis" on the phone (openWakeWord / Porcupine) starts the WebRTC session | app only | gateway, tools |
+| **Car microphone via Android Auto** (`CarAudioRecord`) instead of Bluetooth hands-free | app: custom WebRTC audio input | everything else |
+| **Gateway on ECS** (EC2 launch type, `networkMode: host`, Elastic IP) like the reference | CDK: ECS cluster + service instead of a systemd unit; the same container image | code |
+| **Region eu-north-1** to share the counterparts' setup | `bedrockRegion` in `cdk.json` | code |
+| **Real CCU**: v2c-pipeline + tool2can-MCP on the vehicle, phone ↔ CCU over Wi-Fi Direct | CCU runtime; the phone relays tool calls (dashed "MCP" link in the Miro board) or the CCU keeps its own cloud link | tool schema, MCP tools, DBC |
+| **CAN FD** (`canfd1`, frames 0x7AA cyclic 2 s / 0x7AB) | DBC / ARXML, payload size, E2E profile | tool2can interface |
+| **Telemetry + GPS triggers / pace notes** | CCU publishes 0x3A2-style state; gateway or a Lambda checks geofences and injects `textInput` events into the Sonic session | voice path |
+| **Knowledge graph / RAG** for the reasoner | Bedrock Knowledge Base queried in `reasoner.py` | Sonic tool `consult_reasoner` |
+| **IoT credentials for the CCU** (X.509 / mTLS via the IoT credentials provider) instead of the EC2 role | CCU auth to KVS | channels, IAM actions |
+| **Offline / edge assistant** using the same tool2can-MCP tools | new on-board client | MCP server |
 
-## Migration steps
+## Contracts to keep stable
 
-1. **Command arbitration on the CCU.** Add a `source` priority (offline, online), keep the `cmd_id` de-duplication across both paths, and add a short "first valid command wins" window. The bridge already de-duplicates and supersedes.
-2. **AiBox service.** A local MQTT broker (or a direct socket) on the AiBox, publishing the same `vdvc.cmd.v1` JSON to the CCU. Reuse `rules.py` as an instant fallback and `planner.py` for validation.
-3. **Android app.** Car App Library template app (the "AMG Assistent" screen), audio via `CarAudioRecord`, online path to the same API (`/v1/voice-commands`) using Cognito sign-in, offline path via USB to the AiBox.
-4. **CAN FD.** Extend the DBC (or move to ARXML), raise payload size, and keep the alive counter/CRC (move to a real E2E profile, e.g. P04/P05/P11 as required).
-5. **VSS + KUKSA (optional).** Run a KUKSA databroker on the CCU with the `vss2dbc` / `dbc2vss` mapping from `specs/vss/vdvc-overlay.vspec`. The bridge then writes VSS target values instead of encoding CAN itself.
-
-## Enhancements this cloud demo can host first
-
-| Enhancement | Cloud-side building block |
-|---|---|
-| AI tuning of more parameters | Extend `functions.json` + DBC; the LLM tool enum and the UI pick them up after `make sync` |
-| GNSS corner-specific settings | Add `ESP_VehicleState` GNSS signals; a corner map in DynamoDB; the CCU applies a per-corner profile on geofence entry |
-| Driving-style analysis (TPA) | Stream 0x3A2 (speed, yaw) as telemetry via IoT Core → Kinesis/Timestream; compute metrics deterministically; Bedrock explains them |
-| Setup recommendations | New tool `recommend_setup`, always confirmed by the driver before it becomes a `set_levels` command |
+- `specs/llm/tools.json` (names, schemas, `target`), `specs/webrtc/README.md` (data-channel messages and
+  result statuses), `specs/can/vdvc.dbc`, `specs/functions.json`.
+- The safety gate stays on the CCU (tool2can → Bridge), whatever model or client calls the tools.

@@ -9,28 +9,57 @@ permissions:
   contents: read
 
 jobs:
-  test:
+  python:
+    name: CCU + gateway (incl. WebRTC loopback)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
+      - name: Sync specs
+        run: bash ./scripts/sync-specs.sh
+      - name: Install
+        run: python -m pip install -q -r ccu/requirements-dev.txt -r gateway/requirements-dev.txt
+      - name: CCU tests (tool2can, MCP, ESP simulator, CAN UI)
+        run: cd ccu && python -m pytest -q
+      - name: Gateway tests (Nova Sonic events, reasoner, phone -> gateway -> CCU -> CAN over WebRTC)
+        run: cd gateway && python -m pytest -q
+
+  infra:
+    name: CDK tests + cdk-nag synth
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: "22"
       - name: Sync specs
         run: bash ./scripts/sync-specs.sh
-      - name: Python tests (CCU + API)
-        run: |
-          python -m pip install -q -r ccu/requirements-dev.txt boto3
-          (cd ccu && python -m pytest -q)
-          (cd backend/api && python -m pytest -q)
-      - name: Frontend build
-        run: cd frontend && npm ci && npm run build
       - name: Infrastructure tests and cdk-nag synth
         run: |
           cd infra && npm ci
           npm run build
           npm test
           npx cdk synth --quiet
+
+  android:
+    name: Android app (APK + unit tests)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v5
+        with:
+          gradle-version: "8.11.1"
+      - name: Build debug APK and run unit tests
+        run: gradle -p android --no-daemon assembleDebug testDebugUnitTest
+      - name: Upload APK
+        uses: actions/upload-artifact@v5
+        with:
+          name: vdvc-voice-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 30

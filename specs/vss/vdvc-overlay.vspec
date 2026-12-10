@@ -13,8 +13,8 @@
 #     -s VehicleSignalSpecification.vspec -l vdvc-overlay.vspec \
 #     -o vss_dbc.json --pretty
 #
-# The current demo does NOT run a KUKSA databroker. The CCU bridge maps MQTT
-# commands to CAN directly using specs/functions.json, which carries the same
+# The current demo does NOT run a KUKSA databroker. tool2can-MCP maps tool
+# calls to CAN directly using specs/functions.json, which carries the same
 # vss_path for every function so the two stay aligned.
 
 Vehicle.Chassis.VehicleDynamics:

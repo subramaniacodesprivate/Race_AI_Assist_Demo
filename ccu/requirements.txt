@@ -1,9 +1,11 @@
-# Runtime dependencies of the CCU simulator (bridge, ESP simulator, CAN UI).
-# Pinned for reproducible installs on the Graviton instance; Dependabot keeps them current.
 cantools==45.3.1
 python-can==4.6.1
-paho-mqtt==2.2.0
 fastapi==0.166.0
 uvicorn==0.56.0
 pydantic==2.14.4
-msgpack==1.2.4  # only needed for the udp_multicast CAN fallback
+msgpack==1.2.4
+mcp==2.3.0
+aiortc==1.17.2
+av==19.0.2
+websockets==17.4
+boto3==1.44.22

@@ -1,6 +1,9 @@
 # generated copies of specs/ (scripts/sync-specs.sh)
-backend/api/specs/
+gateway/specs/
 ccu/specs/
+# copies of shared/kvs_signaling.py
+gateway/vdvc_gateway/kvs_signaling.py
+ccu/vdvc_ccu/kvs_signaling.py
 
 # python
 .venv/
@@ -10,7 +13,6 @@ __pycache__/
 
 # node
 node_modules/
-frontend/dist/
 infra/cdk.out/
 infra/cdk.context.json
 
@@ -20,6 +22,16 @@ infra/cdk.context.json
 *.crt
 .env
 .env.*
-frontend/public/config.local.json
 .DS_Store
 *.tsbuildinfo
+
+# android
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/app/src/main/assets/config.json
+*.apk
+*.jks
+*.keystore
+.idea/

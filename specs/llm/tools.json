@@ -1,6 +1,6 @@
 {
-  "$comment": "Tool definitions given to the LLM (Amazon Bedrock Converse API toolConfig). The LLM never produces CAN data or absolute arithmetic; it only selects a tool. The API Lambda turns tool calls into absolute levels, validates them and publishes MQTT.",
-  "version": "1.0.0",
+  "$comment": "Tool definitions for the speech-to-speech model (Amazon Nova 2 Sonic, promptStart.toolConfiguration). The gateway forwards every vehicle tool unchanged to tool2can-MCP on the CCU (over the WebRTC data channel); consult_reasoner is answered in the cloud by Claude Sonnet. The model never produces CAN data or absolute arithmetic.",
+  "version": "2.0.0",
   "tools": [
     {
       "name": "adjust_vehicle_dynamics",
@@ -8,7 +8,9 @@
       "input_schema": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["changes"],
+        "required": [
+          "changes"
+        ],
         "properties": {
           "changes": {
             "type": "array",
@@ -17,16 +19,41 @@
             "items": {
               "type": "object",
               "additionalProperties": false,
-              "required": ["function", "mode", "value"],
+              "required": [
+                "function",
+                "mode",
+                "value"
+              ],
               "properties": {
-                "function": { "type": "string", "enum": ["balance", "brake_balance", "steering_response", "traction_control", "esp_stabilization"] },
-                "mode": { "type": "string", "enum": ["set", "increase", "decrease"] },
-                "value": { "type": "integer", "minimum": 0, "maximum": 10 }
+                "function": {
+                  "type": "string",
+                  "enum": [
+                    "balance",
+                    "brake_balance",
+                    "steering_response",
+                    "traction_control",
+                    "esp_stabilization"
+                  ]
+                },
+                "mode": {
+                  "type": "string",
+                  "enum": [
+                    "set",
+                    "increase",
+                    "decrease"
+                  ]
+                },
+                "value": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 10
+                }
               }
             }
           }
         }
-      }
+      },
+      "target": "ccu"
     },
     {
       "name": "apply_preset",
@@ -34,35 +61,74 @@
       "input_schema": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["preset"],
+        "required": [
+          "preset"
+        ],
         "properties": {
-          "preset": { "type": "string", "enum": ["dry_track", "wet_track", "street"] }
+          "preset": {
+            "type": "string",
+            "enum": [
+              "dry_track",
+              "wet_track",
+              "street"
+            ]
+          }
         }
-      }
+      },
+      "target": "ccu"
     },
     {
       "name": "confirm_pending_action",
       "description": "The driver confirms the action the assistant just asked about (e.g. 'confirm', 'yes, do it', 'bestätigen').",
-      "input_schema": { "type": "object", "additionalProperties": false, "properties": {} }
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      },
+      "target": "ccu"
     },
     {
       "name": "cancel_last_command",
       "description": "The driver wants to cancel or undo the last change (e.g. 'cancel', 'undo that', 'go back').",
-      "input_schema": { "type": "object", "additionalProperties": false, "properties": {} }
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      },
+      "target": "ccu"
     },
     {
       "name": "get_current_settings",
       "description": "The driver asks what the current settings are. Does not change anything.",
-      "input_schema": { "type": "object", "additionalProperties": false, "properties": {} }
-    },
-    {
-      "name": "clarify",
-      "description": "Use when the request is ambiguous, unrelated to vehicle dynamics, or unsafe to guess. Ask one short question.",
       "input_schema": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["question"],
-        "properties": { "question": { "type": "string", "maxLength": 200 } }
+        "properties": {}
+      },
+      "target": "ccu"
+    },
+    {
+      "name": "consult_reasoner",
+      "target": "cloud",
+      "description": "Ask the vehicle dynamics engineer (a slower reasoning model, 3-5 seconds) for advice when the driver describes a handling problem in their own words, asks why something happens, asks for a recommendation that needs several settings to be weighed, or asks for a summary of the session. Say a short filler like 'let me check that' before calling. Do not use it for direct commands such as 'set traction to six'.",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "question"
+        ],
+        "properties": {
+          "question": {
+            "type": "string",
+            "maxLength": 500,
+            "description": "The driver's problem or question in one or two sentences, in English."
+          },
+          "conditions": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "Track or weather conditions the driver mentioned, if any."
+          }
+        }
       }
     }
   ]

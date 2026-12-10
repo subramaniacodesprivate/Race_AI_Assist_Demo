@@ -2,7 +2,6 @@
 import { App, Tags, Validations } from "aws-cdk-lib";
 import { AwsSolutionsChecks } from "cdk-nag";
 import { VdvcStack } from "../lib/vdvc-stack";
-import { VdvcWafStack } from "../lib/waf-stack";
 
 const app = new App();
 const ctx = (key: string, fallback: string) => String(app.node.tryGetContext(key) ?? fallback);
@@ -11,27 +10,18 @@ const bool = (key: string, fallback: boolean) => ctx(key, String(fallback)).toLo
 const account = process.env.CDK_DEFAULT_ACCOUNT;
 const region = ctx("region", process.env.CDK_DEFAULT_REGION ?? "ap-south-1");
 const prefix = ctx("stackPrefix", "Vdvc");
-const enableWaf = bool("enableWaf", true);
 
-let webAclArn: string | undefined;
-if (enableWaf) {
-  const waf = new VdvcWafStack(app, `${prefix}Waf`, { env: { account, region: "us-east-1" }, crossRegionReferences: true, description: "VDVC demo: WAF web ACL for CloudFront (us-east-1)" });
-  webAclArn = waf.webAclArn;
-}
-
-const interpreter = ctx("interpreter", "bedrock") === "rules" ? "rules" : "bedrock";
 new VdvcStack(app, `${prefix}Stack`, {
   env: { account, region },
-  crossRegionReferences: enableWaf,
-  description: "VDVC demo: voice -> LLM -> MQTT -> CCU (Graviton) -> CAN -> simulated ESP",
-  ccuThingName: ctx("ccuThingName", "ccu-sim-01"),
-  bedrockModelId: ctx("bedrockModelId", ""),
-  interpreter,
-  languageCode: ctx("languageCode", "en-US"),
+  description: "VDVC demo v2: Android app -> KVS WebRTC -> gateway (Nova 2 Sonic + Claude Sonnet) -> tool2can-MCP on the CCU (Graviton) -> CAN -> simulated ESP",
+  ccuId: ctx("ccuId", ctx("ccuThingName", "ccu-sim-01")),
+  bedrockRegion: ctx("bedrockRegion", "ap-northeast-1"),
+  sonicModelId: ctx("sonicModelId", "amazon.nova-2-sonic-v1:0"),
+  sonicVoiceId: ctx("sonicVoiceId", "matthew"),
+  reasonerModelId: ctx("reasonerModelId", "global.anthropic.claude-sonnet-4-6"),
+  reasonerFallbackModelId: ctx("reasonerFallbackModelId", ""),
   instanceType: ctx("instanceType", "t4g.small"),
-  webAclArn,
-  allowLocalhostCors: bool("allowLocalhostCors", false),
-  enableIotLogging: bool("enableIotLogging", true),
+  gatewayInstanceType: ctx("gatewayInstanceType", "t4g.small"),
   retainData: bool("retainData", false),
   cognitoPlus: bool("cognitoPlus", true),
   mfaRequired: bool("mfaRequired", true),

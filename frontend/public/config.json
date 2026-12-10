@@ -1,9 +1,0 @@
-{
-  "region": "ap-south-1",
-  "userPoolId": "REPLACED_AT_DEPLOY",
-  "userPoolClientId": "REPLACED_AT_DEPLOY",
-  "identityPoolId": "REPLACED_AT_DEPLOY",
-  "apiUrl": "http://localhost:3000",
-  "ccuId": "ccu-sim-01",
-  "languageCode": "en-US"
-}
