@@ -42,7 +42,7 @@ flowchart LR
   GW <-->|"WebRTC data channel: tool calls / results / state"| V2C
 ```
 
-| v1 (tag `v1-web`) | v2 (this version) |
+| v1 (branch `v1-web`) | v2 (this version) |
 |---|---|
 | Browser web app (CloudFront, S3) | Android app with an Android Auto screen |
 | Amazon Transcribe → text → Nova Lite (Lambda) | Nova 2 Sonic speech-to-speech; Claude Sonnet as reasoner |
