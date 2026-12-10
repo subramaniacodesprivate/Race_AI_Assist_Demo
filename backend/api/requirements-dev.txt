@@ -1,2 +1,0 @@
--r ../../ccu/requirements-dev.txt
-boto3==1.44.21

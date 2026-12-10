@@ -2,16 +2,16 @@
 
 | File | Used by | Purpose |
 |---|---|---|
-| `functions.json` | Lambda, CCU bridge, ESP simulator | Function catalogue: ids, display names, CAN signal names, VSS paths, defaults, safety thresholds |
-| `presets.json` | Lambda | Named setups (dry_track, wet_track, street) |
-| `can/vdvc.dbc` | CCU bridge, ESP simulator, CAN UI | CAN frames and signals |
+| `functions.json` | tool2can-MCP (CCU), ESP simulator, gateway | Function catalogue: ids, display names, CAN signal names, VSS paths, defaults, safety thresholds |
+| `presets.json` | tool2can-MCP | Named setups (dry_track, wet_track, street) |
+| `can/vdvc.dbc` | tool2can-MCP, ESP simulator, CAN UI | CAN frames and signals |
 | `vss/vdvc-overlay.vspec` | (future) KUKSA databroker + CAN provider | VSS overlay with `vss2dbc` / `dbc2vss` mapping |
-| `mqtt/asyncapi.yaml` | documentation, code generation | Topics, QoS, rules, examples |
-| `mqtt/schemas/*.json` | Lambda (cmd), CCU (cmd, ack, state) | JSON Schemas for the three message types |
-| `llm/tools.json` | Lambda → Bedrock | Tool definitions (Converse API `toolConfig`) |
-| `llm/system-prompt.md` | Lambda → Bedrock | System prompt with function semantics and language mapping |
+| `llm/tools.json` | gateway → Nova 2 Sonic (`toolConfiguration`), tool2can-MCP | Tool definitions; `target` says who answers (CCU or cloud) |
+| `llm/system-prompt.md` | gateway → Nova 2 Sonic | System prompt: persona, function semantics, confirmation rule |
+| `llm/reasoner-prompt.md` | gateway → Claude Sonnet | System prompt for `consult_reasoner` |
+| `webrtc/README.md` | gateway, CCU v2c-pipeline, Android app | KVS signaling channels and the data-channel message protocol |
 
-`scripts/sync-specs.sh` copies this folder into `backend/api/specs` and `ccu/specs` (git-ignored) so each deployable package is self-contained. Tests always read this folder directly.
+`scripts/sync-specs.sh` copies this folder into `gateway/specs` and `ccu/specs` (git-ignored) so each deployable package is self-contained. Tests always read this folder directly.
 
 ## Signal matrix
 
@@ -57,5 +57,5 @@ The E2E protection resembles AUTOSAR profile 1 (CRC-8 SAE J1850, 4-bit alive cou
 ## Changing a contract
 
 1. Edit the file here (for example, add a function to `functions.json` plus its signals in the DBC and VSS overlay, and the enum in `llm/tools.json`).
-2. Add the function to the label list in `frontend/src/components/LevelBars.tsx`.
+2. Add the function to the enum in `ccu/vdvc_ccu/mcp_server.py` (`FunctionId`) and to the short labels in `android/.../VoiceHub.kt` (`levelsShort`).
 3. `make sync test`, then `make deploy`.

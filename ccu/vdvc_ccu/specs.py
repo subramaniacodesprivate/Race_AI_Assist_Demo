@@ -72,3 +72,19 @@ def default_levels() -> dict[str, int]:
 
 def dbc_path() -> Path:
     return specs_dir() / "can" / "vdvc.dbc"
+
+
+@lru_cache(maxsize=1)
+def presets() -> dict[str, dict]:
+    data = json.loads((specs_dir() / "presets.json").read_text())
+    return {p["id"]: p for p in data["presets"]}
+
+
+@lru_cache(maxsize=1)
+def tools() -> list[dict]:
+    return json.loads((specs_dir() / "llm" / "tools.json").read_text())["tools"]
+
+
+def ccu_tool_names() -> list[str]:
+    """Tools answered on the vehicle (tool2can-MCP); the others are answered in the cloud."""
+    return [t["name"] for t in tools() if t.get("target", "ccu") == "ccu"]

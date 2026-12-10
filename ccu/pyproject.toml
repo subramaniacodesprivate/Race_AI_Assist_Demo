@@ -1,11 +1,12 @@
 [project]
 name = "vdvc-ccu"
-version = "1.0.0"
-description = "VDVC CCU simulator: MQTT->CAN bridge, ESP ECU simulator and CAN trace UI"
+version = "2.0.0"
+description = "VDVC CCU simulator: tool2can-MCP, v2c-pipeline (WebRTC viewer), ESP ECU simulator and CAN trace UI"
 requires-python = ">=3.11"
 
 [project.scripts]
-vdvc-ccu-bridge = "vdvc_ccu.mqtt_link:main"
+vdvc-tool2can-mcp = "vdvc_ccu.mcp_server:main"
+vdvc-v2c-pipeline = "vdvc_ccu.v2c_pipeline:main"
 vdvc-esp-sim = "vdvc_ccu.esp_sim:main"
 vdvc-can-ui = "vdvc_ccu.can_ui:main"
 

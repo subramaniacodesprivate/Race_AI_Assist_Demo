@@ -1,48 +1,42 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { Aws, CfnOutput, Duration, RemovalPolicy, Stack, Validations, type StackProps } from "aws-cdk-lib";
-import * as apigw from "aws-cdk-lib/aws-apigateway";
-import * as apigwv2 from "aws-cdk-lib/aws-apigatewayv2";
-import { HttpUserPoolAuthorizer } from "aws-cdk-lib/aws-apigatewayv2-authorizers";
-import { HttpLambdaIntegration } from "aws-cdk-lib/aws-apigatewayv2-integrations";
-import * as cloudfront from "aws-cdk-lib/aws-cloudfront";
-import * as origins from "aws-cdk-lib/aws-cloudfront-origins";
+import { Aws, CfnOutput, Duration, Fn, RemovalPolicy, Stack, Validations, type StackProps } from "aws-cdk-lib";
 import * as cognito from "aws-cdk-lib/aws-cognito";
-import * as dynamodb from "aws-cdk-lib/aws-dynamodb";
 import * as ec2 from "aws-cdk-lib/aws-ec2";
 import * as iam from "aws-cdk-lib/aws-iam";
-import * as iot from "aws-cdk-lib/aws-iot";
-import * as lambda from "aws-cdk-lib/aws-lambda";
+import * as kvs from "aws-cdk-lib/aws-kinesisvideo";
 import * as logs from "aws-cdk-lib/aws-logs";
-import * as s3 from "aws-cdk-lib/aws-s3";
 import * as s3assets from "aws-cdk-lib/aws-s3-assets";
-import * as s3deploy from "aws-cdk-lib/aws-s3-deployment";
 import type { Construct } from "constructs";
 
 export interface VdvcStackProps extends StackProps {
-  ccuThingName: string;
-  bedrockModelId: string;
-  interpreter: "bedrock" | "rules";
-  languageCode: string;
+  /** CCU id = KVS viewer client id of the v2c-pipeline on the vehicle channel. */
+  ccuId: string;
+  /** Region where Nova 2 Sonic runs (in-region only: us-east-1, us-west-2, eu-north-1, ap-northeast-1). */
+  bedrockRegion: string;
+  sonicModelId: string;
+  sonicVoiceId: string;
+  /** Claude Sonnet inference profile for consult_reasoner, e.g. global.anthropic.claude-sonnet-4-6. */
+  reasonerModelId: string;
+  /** Used when the reasoner model is not enabled yet (e.g. apac.amazon.nova-lite-v1:0). "" = derived. */
+  reasonerFallbackModelId?: string;
+  /** CCU simulator instance type. */
   instanceType: string;
-  webAclArn?: string;
-  allowLocalhostCors: boolean;
-  enableIotLogging: boolean;
+  gatewayInstanceType: string;
   retainData: boolean;
   /** Cognito Plus tier with threat protection in enforcement mode (small per-user cost). */
   cognitoPlus: boolean;
-  /** Require TOTP MFA for every web user. */
+  /** Require TOTP MFA for every app user. */
   mfaRequired: boolean;
   /**
-   * true: CCU in a private subnet behind a NAT gateway (no public IP, hardened profile).
-   * false: no NAT gateway; CCU in a public subnet with a public IP but still NO inbound rules
+   * true: instances in private subnets behind a NAT gateway (no public IP).
+   * false: no NAT gateway; instances in a public subnet with a public IP but NO inbound rules
    * and no SSH (Session Manager only). Saves the NAT gateway cost in personal accounts.
    */
   natGateway: boolean;
   /**
    * "" (default): CAN UI only via SSM port forwarding.
-   * "<ip>/32": CAN UI reachable at http://<instance public DNS>:8080 from this CIDR only,
-   * with HTTP basic auth (password generated on the instance). Needs natGateway=false.
+   * "<ip>/32": CAN UI reachable at http://<CCU public DNS>:8080 from this CIDR only, with HTTP basic auth.
    */
   canUiAllowedCidr?: string;
 }
@@ -54,50 +48,37 @@ function ack(scope: Construct, id: string, reason: string) {
   Validations.of(scope).acknowledge({ id, reason });
 }
 
+/** "global.anthropic.claude-sonnet-4-6" -> "anthropic.claude-sonnet-4-6" */
+export function baseModelId(profileOrModel: string): string {
+  return profileOrModel.replace(/^(global|us|eu|apac|jp|au|ca|us-gov)\./, "");
+}
+
+export function fallbackProfile(bedrockRegion: string): string {
+  const geo = bedrockRegion.startsWith("ap-") ? "apac" : bedrockRegion.startsWith("eu-") ? "eu" : "us";
+  return `${geo}.amazon.nova-lite-v1:0`;
+}
+
+const SAFE_ID = /^[A-Za-z0-9._:-]{1,128}$/;
+
 export class VdvcStack extends Stack {
   constructor(scope: Construct, id: string, props: VdvcStackProps) {
     super(scope, id, props);
     const removal = props.retainData ? RemovalPolicy.RETAIN : RemovalPolicy.DESTROY;
-    const thing = props.ccuThingName;
+    const ccuId = props.ccuId;
+    for (const [k, v] of Object.entries({ ccuId, sonicModelId: props.sonicModelId, sonicVoiceId: props.sonicVoiceId, reasonerModelId: props.reasonerModelId, bedrockRegion: props.bedrockRegion })) {
+      if (!SAFE_ID.test(v)) throw new Error(`${k} has unexpected characters: "${v}"`);
+    }
+    const fallbackModel = (props.reasonerFallbackModelId ?? "").trim() || fallbackProfile(props.bedrockRegion);
+    if (!SAFE_ID.test(fallbackModel)) throw new Error(`reasonerFallbackModelId has unexpected characters: "${fallbackModel}"`);
 
-    // ------------------------------------------------------------------ storage
-    const logsBucket = new s3.Bucket(this, "AccessLogs", {
-      blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
-      encryption: s3.BucketEncryption.S3_MANAGED,
-      enforceSSL: true,
-      minimumTLSVersion: 1.2,
-      objectOwnership: s3.ObjectOwnership.BUCKET_OWNER_ENFORCED,
-      versioned: true,
-      lifecycleRules: [{ expiration: Duration.days(90), noncurrentVersionExpiration: Duration.days(30) }],
-      removalPolicy: removal,
-      autoDeleteObjects: !props.retainData,
-    });
-    ack(logsBucket, "AwsSolutions-S1", "This bucket is the server access log destination; logging it to itself would loop.");
+    // ------------------------------------------------------------------ KVS WebRTC signaling
+    // Two channels so IAM can keep the phone and the vehicle apart (see specs/webrtc/README.md).
+    const voiceChannel = new kvs.CfnSignalingChannel(this, "VoiceChannel", { name: `vdvc-voice-${Aws.STACK_NAME}`, type: "SINGLE_MASTER", messageTtlSeconds: 60 });
+    const vehicleChannel = new kvs.CfnSignalingChannel(this, "VehicleChannel", { name: `vdvc-vehicle-${Aws.STACK_NAME}`, type: "SINGLE_MASTER", messageTtlSeconds: 60 });
+    const signalingRead = ["kinesisvideo:GetSignalingChannelEndpoint", "kinesisvideo:GetIceServerConfig", "kinesisvideo:DescribeSignalingChannel"];
 
-    const siteBucket = new s3.Bucket(this, "Site", {
-      blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
-      encryption: s3.BucketEncryption.S3_MANAGED,
-      enforceSSL: true,
-      minimumTLSVersion: 1.2,
-      objectOwnership: s3.ObjectOwnership.BUCKET_OWNER_ENFORCED,
-      versioned: true,
-      serverAccessLogsBucket: logsBucket,
-      serverAccessLogsPrefix: "site/",
-      lifecycleRules: [{ noncurrentVersionExpiration: Duration.days(30) }],
-      removalPolicy: RemovalPolicy.DESTROY,
-      autoDeleteObjects: true,
-    });
-
-    const table = new dynamodb.TableV2(this, "Table", {
-      partitionKey: { name: "pk", type: dynamodb.AttributeType.STRING },
-      billing: dynamodb.Billing.onDemand(),
-      timeToLiveAttribute: "ttl",
-      pointInTimeRecoverySpecification: { pointInTimeRecoveryEnabled: true },
-      deletionProtection: props.retainData,
-      removalPolicy: removal,
-    });
-
-    // ------------------------------------------------------------------ auth
+    // ------------------------------------------------------------------ auth (Android app)
+    // Same user pool as v1 (same logical id and settings), so existing users and their TOTP stay.
     const userPool = new cognito.UserPool(this, "Users", {
       selfSignUpEnabled: false,
       signInAliases: { email: true },
@@ -117,23 +98,27 @@ export class VdvcStack extends Stack {
       ack(userPool, "AwsSolutions-COG3", "Threat protection needs the Plus tier, disabled via context cognitoPlus=false.");
     }
 
-    const userPoolClient = userPool.addClient("WebClient", {
-      authFlows: { userSrp: true },
+    // Native app without a client secret. USER_PASSWORD_AUTH sends the password to Cognito over TLS
+    // only (never to our own servers); TOTP is still required. The refresh token lets the driver
+    // start a session in the car without typing a password.
+    const appClient = userPool.addClient("AndroidClient", {
+      authFlows: { userPassword: true },
       generateSecret: false,
       preventUserExistenceErrors: true,
       accessTokenValidity: Duration.hours(1),
       idTokenValidity: Duration.hours(1),
-      refreshTokenValidity: Duration.hours(12),
+      refreshTokenValidity: Duration.days(30),
       enableTokenRevocation: true,
     });
 
-    // Identity pool: gives signed-in users short-lived AWS credentials that can ONLY start a Transcribe stream.
+    // Identity pool: signed-in app users get short-lived AWS credentials that can ONLY join the
+    // voice signaling channel as a viewer.
     const identityPool = new cognito.CfnIdentityPool(this, "IdentityPool", {
       allowUnauthenticatedIdentities: false,
-      cognitoIdentityProviders: [{ clientId: userPoolClient.userPoolClientId, providerName: userPool.userPoolProviderName, serverSideTokenCheck: true }],
+      cognitoIdentityProviders: [{ clientId: appClient.userPoolClientId, providerName: userPool.userPoolProviderName, serverSideTokenCheck: true }],
     });
-    const browserRole = new iam.Role(this, "BrowserTranscribeRole", {
-      description: "Signed-in web users: Amazon Transcribe streaming only",
+    const appRole = new iam.Role(this, "AppViewerRole", {
+      description: "Signed-in Android app users: KVS WebRTC viewer on the voice channel only",
       maxSessionDuration: Duration.hours(1),
       assumedBy: new iam.FederatedPrincipal(
         "cognito-identity.amazonaws.com",
@@ -144,214 +129,10 @@ export class VdvcStack extends Stack {
         "sts:AssumeRoleWithWebIdentity",
       ),
     });
-    browserRole.addToPolicy(new iam.PolicyStatement({ actions: ["transcribe:StartStreamTranscriptionWebSocket", "transcribe:StartStreamTranscription"], resources: ["*"] }));
-    ack(browserRole, "AwsSolutions-IAM5", "Amazon Transcribe streaming actions do not support resource-level permissions; the role allows nothing else.");
-    new cognito.CfnIdentityPoolRoleAttachment(this, "IdentityPoolRoles", { identityPoolId: identityPool.ref, roles: { authenticated: browserRole.roleArn } });
+    appRole.addToPolicy(new iam.PolicyStatement({ actions: ["kinesisvideo:ConnectAsViewer", ...signalingRead], resources: [voiceChannel.attrArn] }));
+    new cognito.CfnIdentityPoolRoleAttachment(this, "IdentityPoolRoles", { identityPoolId: identityPool.ref, roles: { authenticated: appRole.roleArn } });
 
-    // ------------------------------------------------------------------ CloudFront + site
-    const apiOriginPattern = `https://*.execute-api.${Aws.REGION}.amazonaws.com`;
-    const csp = [
-      "default-src 'self'",
-      "script-src 'self'",
-      "style-src 'self'",
-      "img-src 'self' data:",
-      "font-src 'self'",
-      "worker-src 'self'",
-      `connect-src 'self' ${apiOriginPattern} https://cognito-idp.${Aws.REGION}.amazonaws.com https://cognito-identity.${Aws.REGION}.amazonaws.com wss://transcribestreaming.${Aws.REGION}.amazonaws.com:8443 https://transcribestreaming.${Aws.REGION}.amazonaws.com`,
-      "object-src 'none'",
-      "base-uri 'self'",
-      "form-action 'self'",
-      "frame-ancestors 'none'",
-    ].join("; ");
-    const headers = new cloudfront.ResponseHeadersPolicy(this, "SecurityHeaders", {
-      securityHeadersBehavior: {
-        contentSecurityPolicy: { contentSecurityPolicy: csp, override: true },
-        strictTransportSecurity: { accessControlMaxAge: Duration.days(365), includeSubdomains: true, preload: false, override: true },
-        contentTypeOptions: { override: true },
-        frameOptions: { frameOption: cloudfront.HeadersFrameOption.DENY, override: true },
-        referrerPolicy: { referrerPolicy: cloudfront.HeadersReferrerPolicy.STRICT_ORIGIN_WHEN_CROSS_ORIGIN, override: true },
-      },
-      customHeadersBehavior: { customHeaders: [{ header: "Permissions-Policy", value: "microphone=(self), camera=(), geolocation=()", override: true }] },
-    });
-
-    const distribution = new cloudfront.Distribution(this, "Web", {
-      comment: "VDVC voice control demo",
-      defaultRootObject: "index.html",
-      httpVersion: cloudfront.HttpVersion.HTTP2_AND_3,
-      priceClass: cloudfront.PriceClass.PRICE_CLASS_100,
-      webAclId: props.webAclArn,
-      defaultBehavior: {
-        origin: origins.S3BucketOrigin.withOriginAccessControl(siteBucket),
-        viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
-        responseHeadersPolicy: headers,
-        cachePolicy: cloudfront.CachePolicy.CACHING_OPTIMIZED,
-      },
-    });
-    ack(distribution, "AwsSolutions-CFR1", "No geo restriction: the demo is presented from different countries.");
-    ack(distribution, "AwsSolutions-CFR3", "CloudFront standard logs need ACL-enabled buckets (an S3 finding of its own); WAF metrics and S3 access logs cover the demo.");
-    ack(distribution, "AwsSolutions-CFR4", "Uses the default *.cloudfront.net certificate. Add a custom domain + ACM certificate to enforce TLSv1.2_2021 at the viewer.");
-    if (!props.webAclArn) ack(distribution, "AwsSolutions-CFR2", "WAF disabled via context enableWaf=false.");
-
-    // ------------------------------------------------------------------ API Lambda
-    const apiCode = path.join(REPO, "backend", "api");
-    if (!fs.existsSync(path.join(apiCode, "specs", "functions.json"))) {
-      throw new Error("backend/api/specs is missing. Run scripts/sync-specs.sh first.");
-    }
-    const apiLogs = new logs.LogGroup(this, "ApiFunctionLogs", { retention: logs.RetentionDays.ONE_MONTH, removalPolicy: RemovalPolicy.DESTROY });
-    const apiFn = new lambda.Function(this, "ApiFunction", {
-      description: "VDVC voice command API: LLM intent -> validated MQTT command",
-      runtime: lambda.Runtime.PYTHON_3_13,
-      architecture: lambda.Architecture.ARM_64,
-      handler: "vdvc_api.handler.lambda_handler",
-      code: lambda.Code.fromAsset(apiCode, { exclude: ["tests", "**/__pycache__", "*.pyc", ".pytest_cache", "requirements-dev.txt", "pyproject.toml"] }),
-      memorySize: 512,
-      timeout: Duration.seconds(20),
-      tracing: lambda.Tracing.ACTIVE,
-      logGroup: apiLogs,
-      environment: {
-        TABLE_NAME: table.tableName,
-        ALLOWED_CCU_IDS: thing,
-        INTERPRETER: props.interpreter,
-        BEDROCK_MODEL_ID: props.bedrockModelId,
-        COMMAND_TTL_MS: "10000",
-        LOG_LEVEL: "INFO",
-      },
-    });
-    table.grantReadWriteData(apiFn);
-    apiFn.addToRolePolicy(new iam.PolicyStatement({ actions: ["iot:Publish"], resources: [`arn:${Aws.PARTITION}:iot:${Aws.REGION}:${Aws.ACCOUNT_ID}:topic/vdvc/v1/${thing}/cmd`] }));
-    apiFn.addToRolePolicy(new iam.PolicyStatement({ actions: ["iot:DescribeEndpoint"], resources: ["*"] }));
-    if (props.bedrockModelId) {
-      apiFn.addToRolePolicy(
-        new iam.PolicyStatement({
-          actions: ["bedrock:InvokeModel"],
-          resources: [`arn:${Aws.PARTITION}:bedrock:*::foundation-model/*`, `arn:${Aws.PARTITION}:bedrock:${Aws.REGION}:${Aws.ACCOUNT_ID}:inference-profile/${props.bedrockModelId}`],
-        }),
-      );
-    }
-    ack(apiFn, "AwsSolutions-L1", "Python 3.13 is a supported Lambda runtime (no Security Hub Lambda.2 finding). Move to the newest runtime after testing.");
-    ack(apiFn, "AwsSolutions-IAM4", "AWSLambdaBasicExecutionRole is the minimal managed policy for writing the function's own logs.");
-    ack(apiFn, "AwsSolutions-IAM5", "iot:DescribeEndpoint has no resource-level permissions. Cross-region inference profiles route to foundation models in several regions, so the model ARN region is a wildcard; access is limited to InvokeModel.");
-
-    // ------------------------------------------------------------------ HTTP API
-    const allowOrigins = [`https://${distribution.distributionDomainName}`];
-    if (props.allowLocalhostCors) allowOrigins.push("http://localhost:5173");
-    const httpApi = new apigwv2.HttpApi(this, "HttpApi", {
-      description: "VDVC demo API",
-      createDefaultStage: false,
-      corsPreflight: {
-        allowOrigins,
-        allowHeaders: ["authorization", "content-type"],
-        allowMethods: [apigwv2.CorsHttpMethod.GET, apigwv2.CorsHttpMethod.POST, apigwv2.CorsHttpMethod.OPTIONS],
-        maxAge: Duration.hours(1),
-      },
-    });
-    const accessLogs = new logs.LogGroup(this, "ApiAccessLogs", { retention: logs.RetentionDays.ONE_MONTH, removalPolicy: RemovalPolicy.DESTROY });
-    new apigwv2.HttpStage(this, "DefaultStage", {
-      httpApi,
-      stageName: "$default",
-      autoDeploy: true,
-      throttle: { rateLimit: 10, burstLimit: 20 },
-      accessLogSettings: {
-        destination: new apigwv2.LogGroupLogDestination(accessLogs),
-        format: apigw.AccessLogFormat.custom(
-          JSON.stringify({
-            requestId: "$context.requestId",
-            ip: "$context.identity.sourceIp",
-            requestTime: "$context.requestTime",
-            routeKey: "$context.routeKey",
-            status: "$context.status",
-            protocol: "$context.protocol",
-            responseLength: "$context.responseLength",
-            integrationLatency: "$context.integrationLatency",
-            sub: "$context.authorizer.claims.sub",
-          }),
-        ),
-      },
-    });
-    const authorizer = new HttpUserPoolAuthorizer("Cognito", userPool, { userPoolClients: [userPoolClient] });
-    const integration = new HttpLambdaIntegration("Api", apiFn);
-    const routes: [string, apigwv2.HttpMethod][] = [
-      ["/v1/voice-commands", apigwv2.HttpMethod.POST],
-      ["/v1/commands/{cmdId}", apigwv2.HttpMethod.GET],
-      ["/v1/commands/{cmdId}/cancel", apigwv2.HttpMethod.POST],
-      ["/v1/vehicles/{ccuId}/state", apigwv2.HttpMethod.GET],
-    ];
-    for (const [routePath, method] of routes) httpApi.addRoutes({ path: routePath, methods: [method], integration, authorizer });
-    const apiUrl = `https://${httpApi.apiId}.execute-api.${Aws.REGION}.${Aws.URL_SUFFIX}`;
-
-    // ------------------------------------------------------------------ frontend deployment
-    const dist = path.join(REPO, "frontend", "dist");
-    if (!fs.existsSync(path.join(dist, "index.html"))) {
-      throw new Error("frontend/dist is missing. Run `npm ci && npm run build` in frontend/ first.");
-    }
-    new s3deploy.BucketDeployment(this, "DeploySite", {
-      destinationBucket: siteBucket,
-      distribution,
-      distributionPaths: ["/*"],
-      sources: [
-        s3deploy.Source.asset(dist, { exclude: ["config.json"] }),
-        s3deploy.Source.jsonData("config.json", {
-          region: Aws.REGION,
-          userPoolId: userPool.userPoolId,
-          userPoolClientId: userPoolClient.userPoolClientId,
-          identityPoolId: identityPool.ref,
-          apiUrl,
-          ccuId: thing,
-          languageCode: props.languageCode,
-        }),
-      ],
-      memoryLimit: 512,
-    });
-
-    // ------------------------------------------------------------------ IoT Core
-    new iot.CfnThing(this, "CcuThing", { thingName: thing });
-    const policyVar = "${iot:Connection.Thing.ThingName}";
-    const arnBase = `arn:${Aws.PARTITION}:iot:${Aws.REGION}:${Aws.ACCOUNT_ID}`;
-    const ccuPolicy = new iot.CfnPolicy(this, "CcuPolicy", {
-      policyName: `vdvc-ccu-policy-${Aws.REGION}`,
-      policyDocument: {
-        Version: "2012-10-17",
-        Statement: [
-          { Effect: "Allow", Action: "iot:Connect", Resource: `${arnBase}:client/${policyVar}`, Condition: { Bool: { "iot:Connection.Thing.IsAttached": "true" } } },
-          { Effect: "Allow", Action: "iot:Subscribe", Resource: `${arnBase}:topicfilter/vdvc/v1/${policyVar}/cmd` },
-          { Effect: "Allow", Action: "iot:Receive", Resource: `${arnBase}:topic/vdvc/v1/${policyVar}/cmd` },
-          { Effect: "Allow", Action: "iot:Publish", Resource: [`${arnBase}:topic/vdvc/v1/${policyVar}/ack`, `${arnBase}:topic/vdvc/v1/${policyVar}/state`] },
-        ],
-      },
-    });
-
-    const ruleErrors = new logs.LogGroup(this, "IotRuleErrors", { retention: logs.RetentionDays.ONE_MONTH, removalPolicy: RemovalPolicy.DESTROY });
-    const ruleRole = new iam.Role(this, "IotRuleRole", { assumedBy: new iam.ServicePrincipal("iot.amazonaws.com"), description: "IoT rules: write acks/state to DynamoDB, errors to CloudWatch Logs" });
-    ruleRole.addToPolicy(new iam.PolicyStatement({ actions: ["dynamodb:PutItem"], resources: [table.tableArn] }));
-    ruleRole.addToPolicy(new iam.PolicyStatement({ actions: ["logs:CreateLogStream", "logs:PutLogEvents", "logs:DescribeLogStreams"], resources: [ruleErrors.logGroupArn, `${ruleErrors.logGroupArn}:*`] }));
-    ack(ruleRole, "AwsSolutions-IAM5", "Log stream names are created at runtime inside the single rule-error log group.");
-
-    const makeRule = (name: string, sql: string) =>
-      new iot.CfnTopicRule(this, name, {
-        topicRulePayload: {
-          awsIotSqlVersion: "2016-03-23",
-          ruleDisabled: false,
-          sql,
-          actions: [{ dynamoDBv2: { roleArn: ruleRole.roleArn, putItem: { tableName: table.tableName } } }],
-          errorAction: { cloudwatchLogs: { roleArn: ruleRole.roleArn, logGroupName: ruleErrors.logGroupName } },
-        },
-      });
-    makeRule("AckRule", "SELECT *, concat('ACK#', cmd_id) AS pk, topic(3) AS ccu_id, timestamp() AS received_ms, floor(timestamp() / 1000) + 86400 AS ttl FROM 'vdvc/v1/+/ack'");
-    makeRule("StateRule", "SELECT *, concat('STATE#', topic(3)) AS pk, topic(3) AS ccu_id, timestamp() AS received_ms, floor(timestamp() / 1000) + 86400 AS ttl FROM 'vdvc/v1/+/state'");
-
-    if (props.enableIotLogging) {
-      const iotLogRole = new iam.Role(this, "IotLoggingRole", { assumedBy: new iam.ServicePrincipal("iot.amazonaws.com"), description: "AWS IoT Core logging (Device Defender audit: logging enabled)" });
-      iotLogRole.addToPolicy(
-        new iam.PolicyStatement({
-          actions: ["logs:CreateLogGroup", "logs:CreateLogStream", "logs:PutLogEvents", "logs:PutMetricFilter", "logs:PutRetentionPolicy"],
-          resources: [`arn:${Aws.PARTITION}:logs:${Aws.REGION}:${Aws.ACCOUNT_ID}:log-group:AWSIotLogsV2:*`],
-        }),
-      );
-      ack(iotLogRole, "AwsSolutions-IAM5", "IoT creates log streams at runtime inside the AWSIotLogsV2 log group only.");
-      new iot.CfnLogging(this, "IotLogging", { accountId: Aws.ACCOUNT_ID, roleArn: iotLogRole.roleArn, defaultLogLevel: "ERROR" });
-    }
-
-    // ------------------------------------------------------------------ network for the CCU
+    // ------------------------------------------------------------------ network
     // Explicit AZs: no account lookup needed at synth time (works in CI without credentials).
     const vpc = new ec2.Vpc(this, "Vpc", {
       availabilityZones: [`${this.region}a`, `${this.region}b`],
@@ -368,6 +149,7 @@ export class VdvcStack extends Stack {
         },
       },
     });
+    const subnetType = props.natGateway ? ec2.SubnetType.PRIVATE_WITH_EGRESS : ec2.SubnetType.PUBLIC;
 
     const canUiCidr = (props.canUiAllowedCidr ?? "").trim();
     if (canUiCidr) {
@@ -377,85 +159,155 @@ export class VdvcStack extends Stack {
       }
       if (props.natGateway) throw new Error("canUiAllowedCidr needs natGateway=false (the CCU has no public IP behind a NAT gateway); use make can-ui instead.");
     }
-    const ccuSg = new ec2.SecurityGroup(this, "CcuSg", {
-      vpc,
-      allowAllOutbound: false,
-      description: "VDVC CCU simulator: no inbound; outbound HTTPS + MQTT/TLS only",
-    });
-    if (canUiCidr) ccuSg.addIngressRule(ec2.Peer.ipv4(canUiCidr), ec2.Port.tcp(8080), "CAN UI with basic auth, from the presenter IP only");
-    ccuSg.addEgressRule(ec2.Peer.anyIpv4(), ec2.Port.tcp(443), "HTTPS: SSM, S3, package repos, AWS APIs");
-    ccuSg.addEgressRule(ec2.Peer.anyIpv4(), ec2.Port.tcp(8883), "MQTT over TLS to AWS IoT Core");
 
-    // ------------------------------------------------------------------ CCU instance (Graviton)
-    if (!fs.existsSync(path.join(REPO, "ccu", "specs", "can", "vdvc.dbc"))) {
-      throw new Error("ccu/specs is missing. Run scripts/sync-specs.sh first.");
+    // Both instances: NO inbound rules (except the optional CAN UI port), outbound only.
+    // WebRTC: ICE/STUN/TURN to KVS on 443 and media to peers on high UDP ports. Security groups are
+    // stateful, so the answers to these outbound flows come back without any inbound rule.
+    const webrtcEgress = (sg: ec2.SecurityGroup) => {
+      sg.addEgressRule(ec2.Peer.anyIpv4(), ec2.Port.tcp(443), "HTTPS: AWS APIs, KVS signaling WSS, TURN over TLS, package repos");
+      sg.addEgressRule(ec2.Peer.anyIpv4(), ec2.Port.udp(443), "STUN and TURN (KVS)");
+      sg.addEgressRule(ec2.Peer.anyIpv4(), ec2.Port.udpRange(1024, 65535), "WebRTC media and ICE checks to peers (outbound)");
+    };
+    const ccuSg = new ec2.SecurityGroup(this, "CcuSg", { vpc, allowAllOutbound: false, description: "VDVC CCU simulator: no inbound; outbound HTTPS + WebRTC only" });
+    if (canUiCidr) ccuSg.addIngressRule(ec2.Peer.ipv4(canUiCidr), ec2.Port.tcp(8080), "CAN UI with basic auth, from the presenter IP only");
+    webrtcEgress(ccuSg);
+    const gwSg = new ec2.SecurityGroup(this, "GatewaySg", { vpc, allowAllOutbound: false, description: "VDVC cloud gateway: no inbound; outbound HTTPS + WebRTC only" });
+    webrtcEgress(gwSg);
+
+    const al2023 = ec2.MachineImage.fromSsmParameter("/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64", { os: ec2.OperatingSystemType.LINUX });
+    const makeInstance = (name: string, instanceType: string, sg: ec2.SecurityGroup, role: iam.Role, userData: ec2.UserData, diskGb: number) => {
+      const instance = new ec2.Instance(this, name, {
+        vpc,
+        vpcSubnets: { subnetType },
+        instanceType: new ec2.InstanceType(instanceType),
+        // AL2023 arm64 with the newest supported kernel (fewer Inspector kernel findings than kernel-6.1)
+        machineImage: al2023,
+        securityGroup: sg,
+        role,
+        requireImdsv2: true,
+        detailedMonitoring: true,
+        // Without a NAT gateway the instance needs a public IP for outbound traffic only:
+        // the security group still has no inbound rules and there is no SSH key.
+        associatePublicIpAddress: !props.natGateway,
+        userData,
+        userDataCausesReplacement: true,
+        blockDevices: [{ deviceName: "/dev/xvda", volume: ec2.BlockDeviceVolume.ebs(diskGb, { encrypted: true, volumeType: ec2.EbsDeviceVolumeType.GP3, deleteOnTermination: true }) }],
+      });
+      // IMDSv2 only, hop limit 1. The gateway container uses host networking, so it still reaches
+      // the instance role while bridged containers cannot.
+      (instance.node.defaultChild as ec2.CfnInstance).addPropertyOverride("MetadataOptions", { HttpTokens: "required", HttpEndpoint: "enabled", HttpPutResponseHopLimit: 1 });
+      ack(instance, "AwsSolutions-EC29", "Demo instance is replaced on every code change (immutable deploy), so termination protection is intentionally off.");
+      return instance;
+    };
+    const unpack = (asset: s3assets.Asset, dir: string) => [
+      "set -euxo pipefail",
+      `aws s3 cp s3://${asset.s3BucketName}/${asset.s3ObjectKey} /tmp/src.zip --region ${Aws.REGION}`,
+      `rm -rf ${dir} && mkdir -p ${dir} && python3 -m zipfile -e /tmp/src.zip ${dir} && rm -f /tmp/src.zip`,
+      `find ${dir} -name '*.sh' -exec chmod +x {} +`,
+    ];
+
+    // ------------------------------------------------------------------ cloud gateway (Graviton)
+    for (const f of [["gateway", "specs", "llm", "tools.json"], ["gateway", "vdvc_gateway", "kvs_signaling.py"], ["ccu", "specs", "can", "vdvc.dbc"], ["ccu", "vdvc_ccu", "kvs_signaling.py"]]) {
+      if (!fs.existsSync(path.join(REPO, ...f))) throw new Error(`${f.join("/")} is missing. Run scripts/sync-specs.sh first.`);
     }
+    const gwAsset = new s3assets.Asset(this, "GatewayCode", {
+      path: path.join(REPO, "gateway"),
+      exclude: ["tests", "**/__pycache__", "*.pyc", ".pytest_cache", ".venv", "requirements-dev.txt"],
+    });
+    const gwRole = new iam.Role(this, "GatewayInstanceRole", { assumedBy: new iam.ServicePrincipal("ec2.amazonaws.com"), description: "VDVC cloud gateway: KVS master, Nova 2 Sonic, reasoner" });
+    gwRole.addManagedPolicy(iam.ManagedPolicy.fromAwsManagedPolicyName("AmazonSSMManagedInstanceCore"));
+    gwRole.addToPolicy(new iam.PolicyStatement({ actions: ["kinesisvideo:ConnectAsMaster", ...signalingRead], resources: [voiceChannel.attrArn, vehicleChannel.attrArn] }));
+    const br = props.bedrockRegion;
+    gwRole.addToPolicy(
+      new iam.PolicyStatement({
+        sid: "NovaSonic",
+        actions: ["bedrock:InvokeModelWithBidirectionalStream", "bedrock:InvokeModel"],
+        resources: [`arn:${Aws.PARTITION}:bedrock:${br}::foundation-model/${props.sonicModelId}`],
+      }),
+    );
+    const reasonerResources = [props.reasonerModelId, fallbackModel].flatMap((m) => {
+      const base = baseModelId(m);
+      const arns = [`arn:${Aws.PARTITION}:bedrock:*::foundation-model/${base}*`];
+      if (m !== base) arns.push(`arn:${Aws.PARTITION}:bedrock:${br}:${Aws.ACCOUNT_ID}:inference-profile/${m}`);
+      if (m.startsWith("global.")) arns.push(`arn:${Aws.PARTITION}:bedrock:::foundation-model/${base}*`);
+      return arns;
+    });
+    gwRole.addToPolicy(new iam.PolicyStatement({ sid: "Reasoner", actions: ["bedrock:InvokeModel"], resources: reasonerResources }));
+    gwAsset.grantRead(gwRole);
+    ack(gwRole, "AwsSolutions-IAM4", "AmazonSSMManagedInstanceCore is the AWS-maintained minimum for Session Manager (no SSH, no inbound ports).");
+    ack(gwRole, "AwsSolutions-IAM5", "Cross-region and global inference profiles route to the same foundation model in several regions, so the model ARN region (and version suffix) is a wildcard; only InvokeModel on those model ids. Asset read is limited to this stack's CDK asset object.");
+
+    const gwEnv = [
+      `VDVC_VOICE_CHANNEL_ARN=${voiceChannel.attrArn}`,
+      `VDVC_VEHICLE_CHANNEL_ARN=${vehicleChannel.attrArn}`,
+      `VDVC_CCU_IDS=${ccuId}`,
+      `AWS_REGION=${Aws.REGION}`,
+      `AWS_DEFAULT_REGION=${Aws.REGION}`,
+      `BEDROCK_REGION=${br}`,
+      `SONIC_MODEL_ID=${props.sonicModelId}`,
+      `SONIC_VOICE_ID=${props.sonicVoiceId}`,
+      `REASONER_MODEL_ID=${props.reasonerModelId}`,
+      `REASONER_FALLBACK_MODEL_ID=${fallbackModel}`,
+      "LOG_LEVEL=INFO",
+    ];
+    const gwUserData = ec2.UserData.forLinux();
+    gwUserData.addCommands(
+      ...unpack(gwAsset, "/opt/vdvc-gateway/src"),
+      "install -d -m 0755 /etc/vdvc",
+      `printf '%s\\n' ${gwEnv.map((l) => `'${l}'`).join(" ")} > /etc/vdvc/gateway.env`,
+      "cd /opt/vdvc-gateway/src && ./deploy/install.sh",
+    );
+    const gateway = makeInstance("GatewayInstance", props.gatewayInstanceType, gwSg, gwRole, gwUserData, 20);
+
+    // ------------------------------------------------------------------ CCU simulator (Graviton)
     const ccuAsset = new s3assets.Asset(this, "CcuCode", {
       path: path.join(REPO, "ccu"),
       exclude: ["tests", "**/__pycache__", "*.pyc", ".pytest_cache", ".venv", "requirements-dev.txt"],
     });
     const ccuRole = new iam.Role(this, "CcuInstanceRole", { assumedBy: new iam.ServicePrincipal("ec2.amazonaws.com"), description: "VDVC CCU simulator instance" });
     ccuRole.addManagedPolicy(iam.ManagedPolicy.fromAwsManagedPolicyName("AmazonSSMManagedInstanceCore"));
-    ccuRole.addToPolicy(new iam.PolicyStatement({ actions: ["ssm:GetParameter"], resources: [`arn:${Aws.PARTITION}:ssm:${Aws.REGION}:${Aws.ACCOUNT_ID}:parameter/vdvc/${thing}/*`] }));
+    ccuRole.addToPolicy(new iam.PolicyStatement({ actions: ["kinesisvideo:ConnectAsViewer", ...signalingRead], resources: [vehicleChannel.attrArn] }));
     ccuAsset.grantRead(ccuRole);
     ack(ccuRole, "AwsSolutions-IAM4", "AmazonSSMManagedInstanceCore is the AWS-maintained minimum for Session Manager (no SSH, no inbound ports).");
-    ack(ccuRole, "AwsSolutions-IAM5", "Read access is limited to this stack's CDK asset object and the /vdvc/<thing>/* parameters.");
+    ack(ccuRole, "AwsSolutions-IAM5", "Read access is limited to this stack's CDK asset object.");
 
-    const userData = ec2.UserData.forLinux();
-    userData.addCommands(
-      "set -euxo pipefail",
-      "mkdir -p /opt/vdvc/src",
-      `aws s3 cp s3://${ccuAsset.s3BucketName}/${ccuAsset.s3ObjectKey} /tmp/ccu.zip --region ${Aws.REGION}`,
-      "rm -rf /opt/vdvc/src && mkdir -p /opt/vdvc/src && python3 -m zipfile -e /tmp/ccu.zip /opt/vdvc/src && rm -f /tmp/ccu.zip",
-      "chmod +x /opt/vdvc/src/scripts/*.sh",
-      `cd /opt/vdvc/src && ./scripts/install.sh ${thing}${canUiCidr ? " --can-ui-public" : ""}`,
-    );
+    const ccuUserData = ec2.UserData.forLinux();
+    ccuUserData.addCommands(...unpack(ccuAsset, "/opt/vdvc/src"), `cd /opt/vdvc/src && ./scripts/install.sh ${ccuId} ${vehicleChannel.attrArn}${canUiCidr ? " --can-ui-public" : ""}`);
+    const ccu = makeInstance("CcuInstance", props.instanceType, ccuSg, ccuRole, ccuUserData, 16);
 
-    const instance = new ec2.Instance(this, "CcuInstance", {
-      vpc,
-      vpcSubnets: { subnetType: props.natGateway ? ec2.SubnetType.PRIVATE_WITH_EGRESS : ec2.SubnetType.PUBLIC },
-      instanceType: new ec2.InstanceType(props.instanceType),
-      // AL2023 arm64 with the newest supported kernel (fewer Inspector kernel findings than kernel-6.1)
-      machineImage: ec2.MachineImage.fromSsmParameter("/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64", { os: ec2.OperatingSystemType.LINUX }),
-      securityGroup: ccuSg,
-      role: ccuRole,
-      requireImdsv2: true,
-      detailedMonitoring: true,
-      // Without a NAT gateway the instance needs a public IP for outbound traffic only:
-      // the security group still has no inbound rules and there is no SSH key.
-      associatePublicIpAddress: !props.natGateway,
-      userData,
-      userDataCausesReplacement: true,
-      blockDevices: [{ deviceName: "/dev/xvda", volume: ec2.BlockDeviceVolume.ebs(16, { encrypted: true, volumeType: ec2.EbsDeviceVolumeType.GP3, deleteOnTermination: true }) }],
-    });
-    // IMDSv2 only, hop limit 1 (containers on the host cannot reach instance credentials).
-    (instance.node.defaultChild as ec2.CfnInstance).addPropertyOverride("MetadataOptions", { HttpTokens: "required", HttpEndpoint: "enabled", HttpPutResponseHopLimit: 1 });
-    ack(instance, "AwsSolutions-EC29", "Demo instance is replaced on every code change (immutable deploy), so termination protection is intentionally off.");
-
-    // CDK-managed helper functions (S3 deployment, auto-delete, default SG restriction) are maintained by AWS CDK.
+    // CDK-managed helper functions (default SG restriction) are maintained by AWS CDK.
     for (const child of this.node.children) {
       if (child.node.id.startsWith("Custom::")) {
         ack(child, "AwsSolutions-L1", "CDK-managed custom resource handler; runtime is maintained by the aws-cdk-lib version.");
         ack(child, "AwsSolutions-IAM4", "CDK-managed custom resource handler uses AWSLambdaBasicExecutionRole for its own logs.");
-        ack(child, "AwsSolutions-IAM5", "CDK-managed custom resource handler needs object-level access to the site bucket and the CDK asset bucket.");
+        ack(child, "AwsSolutions-IAM5", "CDK-managed custom resource handler.");
       }
     }
 
     // ------------------------------------------------------------------ outputs
-    new CfnOutput(this, "WebUrl", { value: `https://${distribution.distributionDomainName}` });
-    new CfnOutput(this, "ApiUrl", { value: apiUrl });
+    const appConfig = Fn.join("", [
+      '{"region":"', Aws.REGION,
+      '","userPoolId":"', userPool.userPoolId,
+      '","clientId":"', appClient.userPoolClientId,
+      '","identityPoolId":"', identityPool.ref,
+      '","voiceChannelArn":"', voiceChannel.attrArn,
+      '"}',
+    ]);
+    new CfnOutput(this, "AppConfig", { value: appConfig, description: "Paste into the Android app (Settings -> Paste configuration). make app-config prints it." });
     new CfnOutput(this, "UserPoolId", { value: userPool.userPoolId });
-    new CfnOutput(this, "UserPoolClientId", { value: userPoolClient.userPoolClientId });
+    new CfnOutput(this, "AppClientId", { value: appClient.userPoolClientId });
     new CfnOutput(this, "IdentityPoolId", { value: identityPool.ref });
-    new CfnOutput(this, "TableName", { value: table.tableName });
-    new CfnOutput(this, "CcuThingName", { value: thing });
-    new CfnOutput(this, "CcuPolicyName", { value: ccuPolicy.ref });
-    new CfnOutput(this, "CcuInstanceId", { value: instance.instanceId });
+    new CfnOutput(this, "VoiceChannelArn", { value: voiceChannel.attrArn });
+    new CfnOutput(this, "VehicleChannelArn", { value: vehicleChannel.attrArn });
+    new CfnOutput(this, "BedrockRegion", { value: br });
+    new CfnOutput(this, "GatewayInstanceId", { value: gateway.instanceId });
+    new CfnOutput(this, "CcuId", { value: ccuId });
+    new CfnOutput(this, "CcuInstanceId", { value: ccu.instanceId });
     if (canUiCidr) {
-      new CfnOutput(this, "CanUiUrl", { value: `http://${instance.instancePublicDnsName}:8080`, description: `Reachable from ${canUiCidr} only; user vdvc, password: make can-ui-password` });
+      new CfnOutput(this, "CanUiUrl", { value: `http://${ccu.instancePublicDnsName}:8080`, description: `Reachable from ${canUiCidr} only; user vdvc, password: make can-ui-password` });
     }
     new CfnOutput(this, "OpenCanUi", {
-      value: `aws ssm start-session --region ${Aws.REGION} --target ${instance.instanceId} --document-name AWS-StartPortForwardingSession --parameters portNumber=8080,localPortNumber=8080`,
+      value: `aws ssm start-session --region ${Aws.REGION} --target ${ccu.instanceId} --document-name AWS-StartPortForwardingSession --parameters portNumber=8080,localPortNumber=8080`,
     });
   }
 }

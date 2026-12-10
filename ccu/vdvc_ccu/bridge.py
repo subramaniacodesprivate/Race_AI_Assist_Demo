@@ -1,7 +1,10 @@
-"""CCU bridge: MQTT commands -> CAN requests, ESP status -> MQTT acks and state.
+"""CCU bridge: level commands -> CAN requests, ESP status -> acks and state.
+
+Used by tool2can-MCP (tool2can.py). In v1 the commands came over MQTT; the command and ack
+dictionaries keep the same shape (vdvc.cmd.v1 / vdvc.ack.v1), so the CAN logic is unchanged.
 
 Flow for one command:
-  1. MQTT message on vdvc/v1/{thing}/cmd  (QoS 1, may arrive twice)
+  1. Command from tool2can (may arrive twice; duplicates by cmd_id are ignored)
   2. Gate: schema, duplicate cmd_id, expiry, ESP reachable, confirmation and vehicle-state rules
   3. Update the cyclic VDVC_Request (0x3A0) with the new levels and a new ReqSeqId
   4. Publish ack "received"
@@ -77,7 +80,7 @@ class Bridge:
         self._last_state_pub = 0.0
         self._last_state_key = None
 
-    # ================= MQTT command handling =================
+    # ================= command handling =================
     def handle_command(self, payload: bytes) -> None:
         try:
             cmd = json.loads(payload)

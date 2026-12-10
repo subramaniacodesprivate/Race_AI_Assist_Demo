@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Vdvc" parent="Theme.AppCompat.DayNight.DarkActionBar">
+        <item name="colorPrimary">#FF00629B</item>
+        <item name="colorPrimaryDark">#FF004A75</item>
+        <item name="colorAccent">#FF18837E</item>
+    </style>
+</resources>

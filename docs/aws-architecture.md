@@ -1,141 +1,69 @@
-# AWS cloud architecture
+# AWS architecture (v2)
 
-Two CloudFormation stacks, both defined in `infra/` (AWS CDK, TypeScript). The diagram shows the **hardened profile**. With the default **personal-account profile** (`natGateway`, `enableWaf`, `cognitoPlus`, `enableIotLogging` all `false`), there is no NAT gateway (the CCU sits in a public subnet with a public IP and no inbound rules), no WAF stack, Cognito runs on the Essentials tier, and IoT logging is not configured. See [setup-guide.md](setup-guide.md#2-configure).
+One CloudFormation stack (`VdvcStack`) in the stack region (default **ap-south-1**, Mumbai), plus
+Bedrock calls to **`bedrockRegion`** (default **ap-northeast-1**, Tokyo). Nova 2 Sonic is offered
+in-region only, in us-east-1, us-west-2, eu-north-1 and ap-northeast-1, and not in Mumbai.
+Tokyo is the closest of these to India. Set `bedrockRegion` to `eu-north-1` to match the
+counterparts' setup in Stockholm.
 
-| Stack | Region | Contents |
+## Resources
+
+| Service | Resources | Notes |
 |---|---|---|
-| `VdvcWaf` | us-east-1 (required for CloudFront) | AWS WAF web ACL: IP reputation, common rule set, known bad inputs, 1000 req / 5 min per IP |
-| `VdvcStack` | your region (default `ap-south-1`, set in `infra/cdk.json`) | everything else |
+| Kinesis Video Streams | 2 signaling channels `vdvc-voice-VdvcStack`, `vdvc-vehicle-VdvcStack` (SINGLE_MASTER) | signaling + TURN only, no video streams stored |
+| EC2 | `GatewayInstance` t4g.small (Docker, gateway container), `CcuInstance` t4g.small (CCU simulator) | AL2023 arm64, IMDSv2 hop 1, encrypted gp3, SSM only, no SSH key |
+| VPC | 2 public subnets (personal profile) or public + private with 1 NAT (hardened), flow logs | security groups: **no inbound rules** (except the optional CAN UI /32) |
+| Cognito | user pool `Users` (same as v1, so existing users and TOTP stay), app client `AndroidClient`, identity pool | MFA required, no self sign-up |
+| IAM | `GatewayInstanceRole`, `CcuInstanceRole`, `AppViewerRole` | see below |
+| Bedrock (in `bedrockRegion`) | Nova 2 Sonic `amazon.nova-2-sonic-v1:0`; Claude Sonnet `global.anthropic.claude-sonnet-4-6`; fallback `apac.amazon.nova-lite-v1:0` | pay per use, nothing provisioned |
+| S3 | CDK asset bucket of the `vdvc` bootstrap only | code for both instances |
 
-```mermaid
-flowchart TB
-  user((Presenter<br/>browser))
-  laptop((Presenter<br/>laptop))
+Removed with v2: CloudFront, S3 site and access-log buckets, API Gateway, Lambda, DynamoDB, IoT thing/policy/rules,
+Transcribe permissions. `make deploy` first deletes the v1 IoT certificate (`scripts/cleanup-v1.sh`) so
+CloudFormation can remove the thing and policy.
 
-  subgraph us-east-1
-    waf[AWS WAF web ACL]
-  end
+## IAM boundaries
 
-  subgraph region["Main region"]
-    cf[CloudFront<br/>OAC, security headers, CSP]
-    s3site[(S3 site bucket<br/>private, versioned)]
-    s3logs[(S3 access-log bucket)]
-    up[Cognito user pool<br/>admin-created users]
-    ip[Cognito identity pool<br/>authenticated only]
-    trole[IAM role: Transcribe streaming only]
-    tr[Amazon Transcribe<br/>streaming]
-    apigw[API Gateway HTTP API<br/>JWT authorizer, throttling, access logs]
-    fn[Lambda python3.13 arm64<br/>X-Ray, API throttled 10 rps]
-    br[Amazon Bedrock<br/>Converse + tool use]
-    ddb[(DynamoDB on-demand<br/>PITR, TTL)]
-    iot[AWS IoT Core<br/>thing, policy, 2 rules, logging]
-    cw[CloudWatch Logs<br/>API, Lambda, IoT rule errors, VPC flow logs]
-    ssm[SSM Parameter Store<br/>cert + SecureString key]
-
-    subgraph vpc["VPC 2 AZs · flow logs · default SG locked"]
-      subgraph pub[Public subnets]
-        nat[NAT gateway]
-      end
-      subgraph priv[Private subnets]
-        ec2[EC2 t4g.small Graviton<br/>AL2023 arm64 · IMDSv2 · encrypted gp3<br/>SG: egress 443 + 8883 only]
-      end
-    end
-  end
-
-  user --> cf
-  waf -.protects.-> cf
-  cf --> s3site
-  s3site -.access logs.-> s3logs
-  user -->|SRP| up
-  user -->|GetCredentials| ip --> trole
-  user -->|WebSocket :8443| tr
-  user -->|HTTPS + JWT| apigw --> fn
-  fn --> br
-  fn --> ddb
-  fn -->|iot:Publish cmd topic| iot
-  iot -->|rule: ack/state → PutItem| ddb
-  ec2 -->|MQTT/TLS 8883 X.509| iot
-  ec2 -->|443 via NAT| ssm
-  laptop -.->|SSM Session Manager<br/>port forward 8080| ec2
-  fn --> cw
-  apigw --> cw
-```
-
-## What is shared with other workloads in the account
-
-Everything in `VdvcStack` / `VdvcWaf` is created for this system only, tagged `project=vdvc-demo` and deleted by `make destroy`. The only account-wide touch points:
-
-| Item | Personal profile | Hardened profile |
+| Principal | Allowed | On |
 |---|---|---|
-| CDK bootstrap | own `CDKToolkit-vdvc` stack, qualifier `vdvc` (never touches `CDKToolkit`) | same |
-| IoT Core logging (one setting per account and region) | not touched | set to ERROR level by the stack, removed on destroy |
-| Bedrock model access | only if you set a model | same |
-| Quotas (VPCs, Lambda concurrency) | 1 VPC, no Elastic IP | 1 VPC, 1 Elastic IP |
+| Android app (Cognito identity pool, authenticated) | `kinesisvideo:ConnectAsViewer`, `GetSignalingChannelEndpoint`, `GetIceServerConfig`, `DescribeSignalingChannel` | `vdvc-voice` channel only |
+| CCU instance | the same viewer actions | `vdvc-vehicle` channel only |
+| Gateway instance | `kinesisvideo:ConnectAsMaster` + endpoint/TURN actions | both channels |
+| Gateway instance | `bedrock:InvokeModelWithBidirectionalStream`, `bedrock:InvokeModel` | Nova 2 Sonic in `bedrockRegion` |
+| Gateway instance | `bedrock:InvokeModel` | the reasoner and fallback inference profiles + their foundation models |
+| Both instances | `AmazonSSMManagedInstanceCore`, read of their own CDK asset | |
 
-## Resources and why each exists
+## Isolation from other workloads (VirtuVerse) in the same account
 
-| Service | Resource | Notes |
+- Own CDK bootstrap (`CDKToolkit-vdvc`, qualifier `vdvc`), own stack, own VPC, every resource tagged `project=vdvc-demo`.
+- No account-wide settings are changed (no IoT logging, no Security Hub/Inspector toggles, no default EBS encryption change).
+- KVS channel names, roles and instances are all prefixed/derived from this stack; nothing is shared.
+- The first test call to Claude Sonnet (in `make preflight`) subscribes the *account* to that model. It is
+  a model subscription, not a resource. It does not affect other workloads.
+
+## Network paths
+
+| From → to | Protocol | Port |
 |---|---|---|
-| CloudFront | Distribution, OAC, response headers policy | HTTPS only; HSTS; CSP limited to this region's API, Cognito and Transcribe endpoints; `Permissions-Policy: microphone=(self)` |
-| S3 | Site bucket, access-log bucket | Block Public Access, TLS-only policy, SSE-S3, versioning, object ownership enforced (no ACLs) |
-| WAF | Web ACL (us-east-1) | Attached to CloudFront; disable with `-c enableWaf=false` |
-| Cognito | User pool + client, identity pool | Self sign-up off, 12-char password policy, optional TOTP MFA, token revocation, 1 h tokens. Identity pool has no guest access |
-| IAM | `BrowserTranscribeRole` | Only `transcribe:StartStreamTranscription*`; assumable only by authenticated identities of this pool |
-| API Gateway | HTTP API, `$default` stage | JWT authorizer on every route; CORS limited to the CloudFront domain; 10 rps / 20 burst; JSON access logs |
-| Lambda | `ApiFunction` | arm64 (Graviton), Python 3.13, X-Ray, 1-month log retention; load is capped by the API stage throttle (10 rps) |
-| Bedrock | model from `bedrockModelId` | `bedrock:InvokeModel` only; empty `bedrockModelId` = rules mode, no Bedrock permission |
-| DynamoDB | single table (`pk`) | on-demand, PITR, TTL on `ttl`, AWS-owned encryption |
-| IoT Core | thing `ccu-sim-01`, policy, `AckRule`, `StateRule`, logging | Policy uses `${iot:Connection.Thing.ThingName}`: a certificate can only connect as its own thing and use its own three topics |
-| EC2 | `CcuInstance` t4g.small, AL2023 arm64 (newest kernel) | Private subnet, no public IP, no inbound rules, IMDSv2 with hop limit 1, encrypted gp3, detailed monitoring, Session Manager only (no SSH key) |
-| VPC | 2 AZs, 1 NAT gateway, flow logs | Default security group restricted to no rules |
-| SSM Parameter Store | `/vdvc/<thing>/*` | Created by `scripts/provision-ccu-identity.sh`; private key as SecureString |
+| App, gateway, CCU → KVS signaling | WSS (SigV4 presigned) | TCP 443 |
+| App, gateway, CCU → KVS TURN/STUN | UDP/TCP/TLS | 443 |
+| App ⇄ gateway, CCU ⇄ gateway | DTLS-SRTP (audio), DTLS-SCTP (data channel) | UDP ephemeral, direct or relayed via TURN |
+| Gateway → Bedrock (`bedrockRegion`) | HTTP/2 bidirectional event stream (Sonic), HTTPS (Converse) | TCP 443 |
 
-## IAM, least privilege per component
+Security groups allow outbound only (443 TCP/UDP and UDP 1024–65535). Because security groups are
+stateful, the answers to outbound flows come back without any inbound rule. ICE therefore works
+peer-to-peer when both sides send checks, and through KVS TURN otherwise. A phone on GSM usually ends up on TURN.
 
-| Principal | Allowed | Scope |
+## Costs (approximate, Mumbai prices, December 2026)
+
+| Item | While running | While stopped (`make stop`) |
 |---|---|---|
-| Browser (identity pool role) | Transcribe streaming | `*` (the action has no resource-level permissions) |
-| API Lambda | DynamoDB read/write | the table |
-| | `iot:Publish` | `topic/vdvc/v1/<thing>/cmd` only |
-| | `iot:DescribeEndpoint` | `*` (no resource-level permissions) |
-| | `bedrock:InvokeModel` | configured inference profile + foundation models |
-| IoT rules role | `dynamodb:PutItem` | the table |
-| | CloudWatch Logs | rule-error log group |
-| CCU instance role | `AmazonSSMManagedInstanceCore` | Session Manager / Run Command |
-| | `ssm:GetParameter` | `/vdvc/<thing>/*` |
-| | `s3:GetObject` | the CCU code asset |
-| CCU device certificate (IoT policy) | Connect / Subscribe / Receive / Publish | client id = thing name; `vdvc/v1/<thing>/{cmd,ack,state}` |
+| 2 × t4g.small | ~USD 0.034/h | 0 |
+| 2 public IPv4 addresses | ~USD 0.010/h | 0 (released on stop) |
+| EBS gp3 16 GB + 20 GB | ~USD 0.11/day | same |
+| KVS signaling channels | ~USD 0.03 per channel-month when used, messages USD 2.25 per million | ~0 |
+| KVS TURN | ~USD 0.12 per 1,000 minutes relayed | 0 |
+| Nova 2 Sonic | a few cents per minute of conversation (speech tokens in and out) | 0 |
+| Claude Sonnet consults | about 1–2 US cents each (≈1.5k tokens) | 0 |
 
-## MQTT topics
-
-| Topic | Direction | QoS | Stored by |
-|---|---|---|---|
-| `vdvc/v1/<thing>/cmd` | cloud → CCU | 1 | Lambda writes `CMD#<id>` before publishing |
-| `vdvc/v1/<thing>/ack` | CCU → cloud | 1 | `AckRule` → `ACK#<cmd_id>` |
-| `vdvc/v1/<thing>/state` | CCU → cloud | 0 | `StateRule` → `STATE#<thing>` |
-
-## Data model (DynamoDB single table)
-
-| `pk` | Written by | Content | TTL |
-|---|---|---|---|
-| `CMD#<cmd_id>` | Lambda | owner (Cognito `sub`), payload, interpreter, tool call | 24 h |
-| `ACK#<cmd_id>` | IoT rule | latest ack incl. CAN ids/bytes and latency | 24 h |
-| `STATE#<thing>` | IoT rule | ESP-reported levels, ESP state, speed, `received_ms` | 24 h |
-| `SEQ#<thing>` | Lambda | atomic counter → CAN `ReqSeqId` 1..255 | none |
-| `PENDING#<sub>` | Lambda | change waiting for "confirm" | 20 s |
-| `LAST#<sub>#<thing>` | Lambda | last command, for voice "cancel" | 1 h |
-
-## Network flows
-
-| From | To | Port | Purpose |
-|---|---|---|---|
-| Browser | CloudFront | 443 | web app |
-| Browser | Cognito, API Gateway | 443 | sign-in, API |
-| Browser | Transcribe streaming | 8443 (WSS) | audio |
-| CCU instance | IoT Core ATS endpoint | 8883 | MQTT over mutual TLS |
-| CCU instance | SSM, S3, AL2023 repos, PyPI | 443 via NAT | management, code, packages |
-| Presenter laptop | CCU instance | none inbound | Session Manager tunnel to 127.0.0.1:8080 |
-
-## Cost drivers (rough, check the AWS Pricing Calculator)
-
-NAT gateway (hourly + data), t4g.small, WAF web ACL + 4 rules, CloudWatch Logs. Transcribe streaming is billed per second of audio, Bedrock per token, and API Gateway, Lambda, DynamoDB and IoT Core cost cents at demo volumes. `make destroy` removes everything except CDK bootstrap resources.
+A two-hour demo day costs well under USD 1 plus the disks. Set a budget alert (preflight reminds you).
