@@ -7,6 +7,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 
@@ -19,10 +20,16 @@ object Http {
         .pingInterval(20, TimeUnit.SECONDS)
         .build()
 
+    /**
+     * Request body with EXACTLY the given Content-Type. OkHttp's String.toRequestBody() appends
+     * "; charset=utf-8", which breaks SigV4 because content-type is a signed header.
+     */
+    fun body(text: String, contentType: String): RequestBody = text.toByteArray(Charsets.UTF_8).toRequestBody(contentType.toMediaType())
+
     /** POST a JSON body; returns the parsed JSON response or throws AwsError with the AWS error type. */
     suspend fun postJson(url: String, body: String, headers: Map<String, String>): JSONObject = withContext(Dispatchers.IO) {
         val contentType = headers["Content-Type"] ?: "application/json"
-        val req = Request.Builder().url(url).post(body.toRequestBody(contentType.toMediaType()))
+        val req = Request.Builder().url(url).post(body(body, contentType))
         headers.forEach { (k, v) -> if (k != "Content-Type") req.header(k, v) }
         client.newCall(req.build()).execute().use { resp ->
             val text = resp.body?.string().orEmpty()

@@ -11,12 +11,24 @@ android {
         applicationId = "com.vdvc.voice"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "2.0.0"
+        versionCode = 3
+        versionName = "2.0.1"
+    }
+
+    signingConfigs {
+        // Fixed demo key (committed on purpose): every CI build gets the same signature, so a new
+        // APK installs over the old one without uninstalling. Sideload/demo use only, never for a store.
+        create("demo") {
+            storeFile = file("vdvc-demo.keystore")
+            storePassword = "vdvc-demo-only"
+            keyAlias = "vdvc-demo"
+            keyPassword = "vdvc-demo-only"
+        }
     }
 
     buildTypes {
         debug {
+            signingConfig = signingConfigs.getByName("demo")
             // The debug build is what you sideload for the demo (Android Auto "Unknown sources").
             isMinifyEnabled = false
         }

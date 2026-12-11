@@ -34,4 +34,5 @@ android/app/src/main/assets/config.json
 *.apk
 *.jks
 *.keystore
+!android/app/vdvc-demo.keystore
 .idea/
