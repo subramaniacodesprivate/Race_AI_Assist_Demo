@@ -20,6 +20,7 @@ function stackWith(extra: Record<string, unknown> = {}, id = "TestStack") {
     reasonerFallbackModelId: c.reasonerFallbackModelId,
     instanceType: c.instanceType,
     gatewayInstanceType: c.gatewayInstanceType,
+    instanceAz: c.instanceAz,
     retainData: false,
     cognitoPlus: c.cognitoPlus as boolean,
     mfaRequired: c.mfaRequired as boolean,
@@ -145,4 +146,17 @@ test("security group rule descriptions only use characters EC2 accepts", () => {
       assert.match(sg.Properties.GroupDescription, allowed);
     }
   }
+});
+
+test("instances go to the configured availability zone (capacity workaround)", () => {
+  const subnets = personal.findResources("AWS::EC2::Subnet");
+  const azOf = (ref: { Ref: string }) => subnets[ref.Ref].Properties.AvailabilityZone;
+  for (const i of Object.values(personal.findResources("AWS::EC2::Instance"))) {
+    assert.equal(azOf(i.Properties.NetworkInterfaces[0].SubnetId), "ap-south-1b");
+  }
+  const a = Template.fromStack(stackWith({ instanceAz: "ap-south-1a" }, "AzA"));
+  for (const i of Object.values(a.findResources("AWS::EC2::Instance"))) {
+    assert.equal(a.findResources("AWS::EC2::Subnet")[i.Properties.NetworkInterfaces[0].SubnetId.Ref].Properties.AvailabilityZone, "ap-south-1a");
+  }
+  assert.throws(() => stackWith({ instanceAz: "c" }, "AzC"), /instanceAz must be/);
 });

@@ -22,6 +22,7 @@ new VdvcStack(app, `${prefix}Stack`, {
   reasonerFallbackModelId: ctx("reasonerFallbackModelId", ""),
   instanceType: ctx("instanceType", "t4g.small"),
   gatewayInstanceType: ctx("gatewayInstanceType", "t4g.small"),
+  instanceAz: ctx("instanceAz", "b"),
   retainData: bool("retainData", false),
   cognitoPlus: bool("cognitoPlus", true),
   mfaRequired: bool("mfaRequired", true),

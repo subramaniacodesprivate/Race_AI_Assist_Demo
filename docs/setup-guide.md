@@ -217,4 +217,5 @@ The app needs nothing: tap **Talk** once the instances run.
 | Tool result `rejected … km/h` | the CAN UI's simulated speed is above 60 km/h; lower it |
 | No sound in the car | phone connected to the car over **Bluetooth** hands-free? Otherwise sound comes from the phone speaker |
 | Car screen does not list the app | Android Auto *Unknown sources* enabled? Reconnect the phone after installing the APK |
+| `make deploy`: *insufficient t4g.small capacity in the Availability Zone* | AWS is short of that instance type in one zone. Switch `"instanceAz"` in `infra/cdk.json` between `"a"` and `"b"` (default `"b"`), then `make deploy` again |
 | `make deploy` fails on the IoT thing | run `bash scripts/cleanup-v1.sh`, then `make deploy` again |
