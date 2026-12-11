@@ -18,6 +18,7 @@
     "reasonerFallbackModelId": "",
     "instanceType": "t4g.small",
     "gatewayInstanceType": "t4g.small",
+    "instanceAz": "b",
     "retainData": false,
     "cognitoPlus": false,
     "mfaRequired": true,

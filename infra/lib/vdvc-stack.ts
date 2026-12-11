@@ -23,6 +23,11 @@ export interface VdvcStackProps extends StackProps {
   /** CCU simulator instance type. */
   instanceType: string;
   gatewayInstanceType: string;
+  /**
+   * Availability zone for both instances: a letter ("a" | "b") or a full name ("ap-south-1b").
+   * Use another zone when EC2 reports "insufficient capacity" for the instance type.
+   */
+  instanceAz?: string;
   retainData: boolean;
   /** Cognito Plus tier with threat protection in enforcement mode (small per-user cost). */
   cognitoPlus: boolean;
@@ -150,6 +155,11 @@ export class VdvcStack extends Stack {
       },
     });
     const subnetType = props.natGateway ? ec2.SubnetType.PRIVATE_WITH_EGRESS : ec2.SubnetType.PUBLIC;
+    const azInput = (props.instanceAz ?? "").trim();
+    const instanceAz = azInput === "" ? undefined : /^[a-z]$/.test(azInput) ? `${this.region}${azInput}` : azInput;
+    if (instanceAz && ![`${this.region}a`, `${this.region}b`].includes(instanceAz)) {
+      throw new Error(`instanceAz must be "a" or "b" (or ${this.region}a / ${this.region}b), got "${azInput}"`);
+    }
 
     const canUiCidr = (props.canUiAllowedCidr ?? "").trim();
     if (canUiCidr) {
@@ -178,7 +188,7 @@ export class VdvcStack extends Stack {
     const makeInstance = (name: string, instanceType: string, sg: ec2.SecurityGroup, role: iam.Role, userData: ec2.UserData, diskGb: number) => {
       const instance = new ec2.Instance(this, name, {
         vpc,
-        vpcSubnets: { subnetType },
+        vpcSubnets: instanceAz ? { subnetType, availabilityZones: [instanceAz] } : { subnetType },
         instanceType: new ec2.InstanceType(instanceType),
         // AL2023 arm64 with the newest supported kernel (fewer Inspector kernel findings than kernel-6.1)
         machineImage: al2023,

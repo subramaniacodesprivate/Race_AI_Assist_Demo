@@ -65,7 +65,11 @@ done
 other=$(aws cloudformation describe-stacks --region "$REGION" --stack-name CDKToolkit --query 'Stacks[0].StackStatus' --output text 2>/dev/null || echo NONE)
 [ "$other" = "NONE" ] || pass "default CDKToolkit (other CDK apps) found and will be left untouched"
 existing=$(aws cloudformation describe-stacks --region "$REGION" --stack-name "${PREFIX}Stack" --query 'Stacks[0].StackStatus' --output text 2>/dev/null || echo NONE)
-[ "$existing" = "NONE" ] && pass "${PREFIX}Stack not deployed yet" || warn "${PREFIX}Stack already exists: $existing (deploy will update it)"
+case "$existing" in
+  NONE) pass "${PREFIX}Stack not deployed yet" ;;
+  *ROLLBACK_FAILED|*_IN_PROGRESS) fail "${PREFIX}Stack is $existing: wait for it to finish, or (ROLLBACK_FAILED) continue the rollback in the CloudFormation console" ;;
+  *) warn "${PREFIX}Stack already exists: $existing (deploy will update it)" ;;
+esac
 
 section "Compute and network capacity"
 for T in $(echo "$INSTANCE_TYPE $GW_TYPE" | tr ' ' '\n' | sort -u); do
@@ -77,6 +81,8 @@ for T in $(echo "$INSTANCE_TYPE $GW_TYPE" | tr ' ' '\n' | sort -u); do
     fail "$T not offered in both AZs: change instanceType / gatewayInstanceType (e.g. t4g.medium, m7g.medium)"
   fi
 done
+AZ=$(ctx instanceAz b); case "$AZ" in ?) AZ="${REGION}${AZ}" ;; esac
+pass "both instances go to $AZ (instanceAz in infra/cdk.json; switch between a and b if EC2 reports insufficient capacity)"
 vpcs=$(aws ec2 describe-vpcs --region "$REGION" --query 'length(Vpcs)' --output text 2>/dev/null || echo 0)
 [ "$vpcs" -lt 5 ] && pass "VPCs in region: $vpcs (default quota 5, needs 1 more)" || warn "VPCs in region: $vpcs: the default quota of 5 may be reached"
 if [ "$NAT" = "true" ]; then
