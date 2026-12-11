@@ -8,6 +8,7 @@ ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 
 ctx() { python3 -c "import json;v=json.load(open('$ROOT/infra/cdk.json'))['context'].get('$1','$2');print(str(v).lower() if isinstance(v,bool) else v)"; }
 REGION=$(ctx region ap-south-1)
+export AWS_PAGER=""
 CCU_ID=$(ctx ccuId ccu-sim-01)
 BR=$(ctx bedrockRegion ap-northeast-1)
 SONIC=$(ctx sonicModelId amazon.nova-2-sonic-v1:0)

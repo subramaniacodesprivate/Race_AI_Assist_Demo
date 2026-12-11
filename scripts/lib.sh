@@ -8,6 +8,8 @@ ctx() { python3 -c "import json,sys;print(json.load(open('$ROOT/infra/cdk.json')
 REGION=${AWS_REGION:-${AWS_DEFAULT_REGION:-$(ctx region ap-south-1)}}
 STACK=${STACK:-"$(ctx stackPrefix Vdvc)Stack"}
 export AWS_REGION=$REGION AWS_DEFAULT_REGION=$REGION
+# No interactive pager (less) for AWS CLI output in scripts
+export AWS_PAGER=""
 
 output() {
   aws cloudformation describe-stacks --stack-name "$STACK" \
