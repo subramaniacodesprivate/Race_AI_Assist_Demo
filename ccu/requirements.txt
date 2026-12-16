@@ -1,6 +1,6 @@
 cantools==45.3.1
 python-can==4.6.1
-fastapi==0.166.0
+fastapi==0.168.0
 uvicorn==0.56.0
 pydantic==2.14.4
 msgpack==1.2.4
