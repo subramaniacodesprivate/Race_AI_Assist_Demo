@@ -8,4 +8,4 @@ mcp==2.3.0
 aiortc==1.17.2
 av==19.0.2
 websockets==17.4
-boto3==1.44.22
+boto3==1.44.23
