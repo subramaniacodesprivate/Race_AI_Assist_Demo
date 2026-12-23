@@ -4,7 +4,7 @@ fastapi==0.166.0
 uvicorn==0.56.0
 pydantic==2.14.4
 msgpack==1.2.4
-mcp==2.3.0
+mcp==2.4.0
 aiortc==1.17.2
 av==19.0.2
 websockets==17.4
